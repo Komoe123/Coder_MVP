@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   assertByokTargetResolvesPublic,
-  isHostAllowed,
   isPrivateIp,
   readModelHeaders,
   requireByokInputs,
@@ -23,28 +22,26 @@ function expectHttpError(fn: () => unknown, code: string, messageRe?: RegExp): v
   if (messageRe) expect((caught as HttpError).message).toMatch(messageRe);
 }
 
-describe('BYOK Base URL：域名白名单与 SSRF 防护', () => {
-  it('合法 https 地址 → 去掉末尾斜杠返回；白名单支持精确域名 / 通配子域 / *', () => {
-    expect(validateByokBaseUrl('https://api.deepseek.com/v1/', ['api.deepseek.com'])).toBe('https://api.deepseek.com/v1');
-    expect(validateByokBaseUrl('https://api.deepseek.com', ['api.deepseek.com'])).toBe('https://api.deepseek.com');
-    expect(isHostAllowed('api.foo.example.com', ['*.example.com'])).toBe(true);
-    expect(isHostAllowed('example.com', ['*.example.com'])).toBe(true);
-    expect(isHostAllowed('notexample.com', ['*.example.com'])).toBe(false);
-    expect(isHostAllowed('anything.example.org', ['*'])).toBe(true);
+describe('BYOK Base URL：不设域名白名单，保留 https 与 SSRF 防护', () => {
+  it('合法 https 地址 → 去掉末尾斜杠返回；任意公网域名均允许（含自定义网关 / 百炼专属域名）', () => {
+    expect(validateByokBaseUrl('https://api.deepseek.com/v1/')).toBe('https://api.deepseek.com/v1');
+    expect(validateByokBaseUrl('https://api.deepseek.com')).toBe('https://api.deepseek.com');
+    expect(validateByokBaseUrl('https://llm-3x715glj3l9unaez.cn-beijing.maas.aliyuncs.com/compatible-mode/v1')).toBe(
+      'https://llm-3x715glj3l9unaez.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+    );
+    expect(validateByokBaseUrl('https://anything.example.org/v1')).toBe('https://anything.example.org/v1');
   });
 
-  it('非 https / 带账号密码 / 带查询串 / IP / 非白名单域名 → 400 BASE_URL_NOT_ALLOWED', () => {
-    const allowed = ['api.deepseek.com'];
-    expectHttpError(() => validateByokBaseUrl('http://api.deepseek.com/v1', allowed), 'BASE_URL_NOT_ALLOWED', /https/);
-    expectHttpError(() => validateByokBaseUrl('https://user:pass@api.deepseek.com/v1', allowed), 'BASE_URL_NOT_ALLOWED', /账号|密码/);
-    expectHttpError(() => validateByokBaseUrl('https://api.deepseek.com/v1?x=1', allowed), 'BASE_URL_NOT_ALLOWED', /查询/);
-    expectHttpError(() => validateByokBaseUrl('https://127.0.0.1/v1', allowed), 'BASE_URL_NOT_ALLOWED', /IP/);
-    expectHttpError(() => validateByokBaseUrl('https://evil.example.com/v1', allowed), 'BASE_URL_NOT_ALLOWED', /不在平台允许/);
+  it('非 https / 带账号密码 / 带查询串 / IP → 400 BASE_URL_NOT_ALLOWED', () => {
+    expectHttpError(() => validateByokBaseUrl('http://api.deepseek.com/v1'), 'BASE_URL_NOT_ALLOWED', /https/);
+    expectHttpError(() => validateByokBaseUrl('https://user:pass@api.deepseek.com/v1'), 'BASE_URL_NOT_ALLOWED', /账号|密码/);
+    expectHttpError(() => validateByokBaseUrl('https://api.deepseek.com/v1?x=1'), 'BASE_URL_NOT_ALLOWED', /查询/);
+    expectHttpError(() => validateByokBaseUrl('https://127.0.0.1/v1'), 'BASE_URL_NOT_ALLOWED', /IP/);
   });
 
   it('未填 Base URL → 400 API_KEY_REQUIRED', () => {
-    expectHttpError(() => validateByokBaseUrl('', ['*']), 'API_KEY_REQUIRED', /Base URL/);
-    expectHttpError(() => validateByokBaseUrl('not a url', ['*']), 'BASE_URL_NOT_ALLOWED');
+    expectHttpError(() => validateByokBaseUrl(''), 'API_KEY_REQUIRED', /Base URL/);
+    expectHttpError(() => validateByokBaseUrl('not a url'), 'BASE_URL_NOT_ALLOWED');
   });
 
   it('缺模型名 / 缺 Key / 缺 Base URL 均返回 API_KEY_REQUIRED', () => {
@@ -64,8 +61,8 @@ describe('BYOK Base URL：域名白名单与 SSRF 防护', () => {
     expectHttpError(() => requireByokInputs({ ...headers, byokKey: undefined }, cfg), 'API_KEY_REQUIRED', /API Key/);
   });
 
-  it('resolveActiveModel 用用户手填的 Base URL 构建 provider，并记录 providerHost', () => {
-    const cfg = makeByokTestConfig({ byokAllowedHosts: ['api.deepseek.com', 'api.openai.com'] });
+  it('resolveActiveModel 用用户手填的 Base URL 构建 provider，并记录 providerHost（不限域名）', () => {
+    const cfg = makeByokTestConfig();
     const model = resolveActiveModel(
       { byokBaseUrl: 'https://api.openai.com/v1/', byokModel: 'gpt-4o-mini', byokKey: 'sk-x' },
       cfg,
@@ -76,8 +73,19 @@ describe('BYOK Base URL：域名白名单与 SSRF 防护', () => {
     expect(model.model).toBe('gpt-4o-mini');
     expect(model.provider.model).toBe('gpt-4o-mini');
 
+    const custom = resolveActiveModel(
+      {
+        byokBaseUrl: 'https://llm-3x715glj3l9unaez.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+        byokModel: 'deepseek-v4.1-flash',
+        byokKey: 'sk-x',
+      },
+      cfg,
+    );
+    expect(custom.providerHost).toBe('llm-3x715glj3l9unaez.cn-beijing.maas.aliyuncs.com');
+    expect(custom.baseUrl).toBe('https://llm-3x715glj3l9unaez.cn-beijing.maas.aliyuncs.com/compatible-mode/v1');
+
     expectHttpError(
-      () => resolveActiveModel({ byokBaseUrl: 'https://evil.example/v1', byokModel: 'm', byokKey: 'k' }, cfg),
+      () => resolveActiveModel({ byokBaseUrl: 'https://10.0.0.1/v1', byokModel: 'm', byokKey: 'k' }, cfg),
       'BASE_URL_NOT_ALLOWED',
     );
   });

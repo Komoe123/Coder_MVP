@@ -16,7 +16,6 @@ export function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     maxConcurrentRuns: 3,
     ipHourlyRateLimit: 30,
     trialAccessCode: undefined,
-    byokAllowedHosts: [],
     gitAllowedHosts: ['github.com'],
     gitRepoPrefix: 'atoms-',
     gitDefaultVisibility: 'private',
@@ -25,7 +24,7 @@ export function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   };
 }
 
-/** 带一个允许的 Base URL 域名的配置（用于模型解析相关测试） */
+/** 模型解析相关测试用的配置（Base URL 已不设域名白名单） */
 export function makeByokTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
-  return makeTestConfig({ byokAllowedHosts: ['api.deepseek.com'], ...overrides });
+  return makeTestConfig(overrides);
 }

@@ -91,7 +91,6 @@ describe('访客会话（Cookie）', () => {
       ok: true,
       accessRequired: false,
       byokRequired: true,
-      byokAllowedHosts: [],
     });
     const bootCookie = cookieOf(boot);
     const health = await app.inject({ method: 'GET', url: '/healthz' });

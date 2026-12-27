@@ -165,8 +165,8 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 
 全部变量与默认值见 `.env.example`：
 
-1. **必填**：`POSTGRES_PASSWORD`、`DATABASE_URL`、`SESSION_SECRET`、`APP_BASE_URL`、`BYOK_ALLOWED_HOSTS`
-2. **模型接入（v0.7 / 后续修订）**：只有 `BYOK_ALLOWED_HOSTS`（允许用户**在设置页手填 Base URL** 的域名白名单，逗号分隔，启动必填、至少一个；支持 `*.example.com` 与 `*`；另兼作 SSRF 防线：仅 https、禁内网/环回/元数据 IP、禁重定向）。**没有 `PLATFORM_*` 平台模型变量、没有每日次数 / 全局熔断变量** —— 平台不承担模型费用。
+1. **必填**：`POSTGRES_PASSWORD`、`DATABASE_URL`、`SESSION_SECRET`、`APP_BASE_URL`
+2. **模型接入（v0.7 / 后续修订）**：**不设 Base URL 域名白名单**（`BYOK_ALLOWED_HOSTS` 已移除，旧 `.env` 残留会被忽略）：用户在设置页手填任意 OpenAI 兼容接口即可，服务端仍保留 SSRF 防线（仅 https、禁 IP / 内网 / 回环 / 元数据地址、出站前 DNS 解析校验、禁重定向）。**没有 `PLATFORM_*` 平台模型变量、没有每日次数 / 全局熔断变量** —— 平台不承担模型费用。
 3. **Git 集成**：`GIT_ALLOWED_HOSTS`（默认 `github.com`）、`GIT_REPO_PREFIX`、`GIT_DEFAULT_VISIBILITY`、`GIT_COMMIT_AUTHOR`
 4. **并发 / 限流 / 准入**：`MAX_CONCURRENT_RUNS`、`IP_HOURLY_RATE_LIMIT`、`TRIAL_ACCESS_CODE`（可选）
 5. **每应用沙箱（ADR-007）**：`SANDBOX_ENABLED`、`DOCKER_SOCKET_PATH`、`SANDBOX_IMAGE`、`SANDBOX_PORT_BASE`（默认 18100，**云安全组需放行 18100–20000**）、`SANDBOX_MAX_APPS`、`SANDBOX_IDLE_MINUTES`、`SANDBOX_MEMORY_MB`、`SANDBOX_CPUS`、`SANDBOX_NETWORK`（`atoms-apps`，**须普通 bridge，`SANDBOX_NETWORK_INTERNAL=false`**）、`SANDBOX_HOST_PATH`（`/opt/atoms-sandbox`，属主 1000:1000）、`SANDBOX_DB_HOST`（`postgres`）、`DOCKER_SOCKET_GID`（`987`）
@@ -189,10 +189,10 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /healthz` | 存活 + 数据库连通（异常返回 503） |
-| `POST /api/session/bootstrap` | 确保访客 Cookie（`vsid`，HttpOnly / SameSite=Lax，库里只存 sha256）；返回 `{ ok, accessRequired, byokRequired: true, byokAllowedHosts[] }` |
+| `POST /api/session/bootstrap` | 确保访客 Cookie（`vsid`，HttpOnly / SameSite=Lax，库里只存 sha256）；返回 `{ ok, accessRequired, byokRequired: true }` |
 | `POST /api/access-code` | 提交试用访问码（开启 `TRIAL_ACCESS_CODE` 时） |
 | `GET/POST /api/projects`、`GET/PATCH/DELETE /api/projects/:id` | 项目 CRUD；归属校验失败一律 404 |
-| `POST /api/projects/:id/spec` | 发起首轮方案（**必须带 `X-Byok-Base-Url / X-Byok-Model / X-Byok-Key`**，缺失返回 `400 API_KEY_REQUIRED`；Base URL 非法/不在白名单/指向内网返回 `400 BASE_URL_NOT_ALLOWED`）；停在 `awaiting_confirm` |
+| `POST /api/projects/:id/spec` | 发起首轮方案（**必须带 `X-Byok-Base-Url / X-Byok-Model / X-Byok-Key`**，缺失返回 `400 API_KEY_REQUIRED`；Base URL 非法/指向内网返回 `400 BASE_URL_NOT_ALLOWED`）；停在 `awaiting_confirm` |
 | `POST /api/runs/:id/confirm` · `cancel` · `GET /api/runs/:id` | 确认方案继续构建 / 取消 / 查询 run |
 | `GET /api/runs/:id/events?after_seq=` | SSE 事件流（回放 + 实时 + 心跳；支持断线续看） |
 | `GET /api/projects/:id/runs/latest` | 项目最新 run |
@@ -201,7 +201,7 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 | `POST/DELETE /api/projects/:id/publish`、`GET /p/:slug` | 发布（立即起沙箱）/ 取消发布（回收容器）/ 公开入口：沙箱在跑则 302 到独立端口，否则休眠说明页 |
 | `GET /api/projects/:id/sandbox` | 沙箱状态与预览地址（含仅本人可见的后台管理员口令） |
 | `POST /api/projects/:id/sandbox/start` · `stop` | 启动/重建沙箱（按当前版本）· 停止（保留数据） |
-| `POST /api/settings/byok/test` | BYOK 测试连接（`X-Byok-Base-Url / X-Byok-Model / X-Byok-Key` 头，不落库；同样做白名单 + SSRF 校验） |
+| `POST /api/settings/byok/test` | BYOK 测试连接（`X-Byok-Base-Url / X-Byok-Model / X-Byok-Key` 头，不落库；仅做 https / IP / SSRF 与 DNS 解析校验，不限域名） |
 | `POST /api/settings/git/test` · `POST /api/projects/:id/git/push` | 内置 `git_mcp` 测试连接 / 自动建仓（或复用）并推送源码（`X-Git-*` 头，不落库） |
 
 ## 范围边界

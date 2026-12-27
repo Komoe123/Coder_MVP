@@ -75,13 +75,11 @@ export interface ProjectListResponse {
   data: Project[];
 }
 
-/** 会话引导信息：MVP 不设平台额度，模型调用一律使用访客自带 API Key 与手填 Base URL */
+/** 会话引导信息：MVP 不设平台额度，模型调用一律使用访客自带 API Key 与手填 Base URL（不限域名） */
 export interface SessionBootstrapResponse {
   ok: boolean;
   accessRequired: boolean;
   byokRequired: true;
-  /** 服务端允许用户填写的 Base URL 域名白名单（用于界面提示与前端预校验） */
-  byokAllowedHosts: string[];
 }
 
 export interface BuildSpec {

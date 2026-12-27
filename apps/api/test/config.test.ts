@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, loadConfig, parseAllowedHosts } from '../src/lib/config.js';
+import { ConfigError, loadConfig } from '../src/lib/config.js';
 
 const baseEnv = {
   APP_BASE_URL: 'http://localhost:8080',
   DATABASE_URL: 'postgres://atoms:pg-secret-value@localhost:5432/atoms',
   SESSION_SECRET: 's'.repeat(32),
-  BYOK_ALLOWED_HOSTS: 'api.deepseek.com,api.openai.com',
 };
 
 function env(overrides: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
@@ -42,9 +41,10 @@ describe('loadConfig', () => {
     expect(() => loadConfig(env({ PORT: '70000' }))).toThrowError(/PORT/);
   });
 
-  it('未配置 BYOK 域名白名单 → 启动 fail-fast（本 MVP 不设平台额度）', () => {
-    expect(() => loadConfig(env({ BYOK_ALLOWED_HOSTS: undefined }))).toThrowError(/BYOK_ALLOWED_HOSTS/);
-    expect(() => loadConfig(env({ BYOK_ALLOWED_HOSTS: '   ' }))).toThrowError(/BYOK_ALLOWED_HOSTS/);
+  it('不再需要 BYOK_ALLOWED_HOSTS：未配置也能正常启动（Base URL 不限域名）', () => {
+    const cfg = loadConfig(env({ BYOK_ALLOWED_HOSTS: undefined }));
+    expect(cfg.port).toBe(3000);
+    expect('byokAllowedHosts' in cfg).toBe(false);
   });
 
   it('忽略未声明的多余变量（如已废弃的 PLATFORM_* / 配额变量）', () => {
@@ -58,24 +58,11 @@ describe('loadConfig', () => {
       }),
     );
     expect(cfg.port).toBe(3000);
-    expect(cfg.byokAllowedHosts).toEqual(['api.deepseek.com', 'api.openai.com']);
   });
 
-  it('BYOK_ALLOWED_HOSTS 兼容旧版 JSON 数组写法（迁移提示 / 旧 .env）', () => {
-    const cfg = loadConfig(
-      env({
-        BYOK_ALLOWED_HOSTS: JSON.stringify([
-          { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1' },
-        ]),
-      }),
-    );
-    expect(cfg.byokAllowedHosts).toEqual(['api.deepseek.com']);
-  });
-
-  it('BYOK_ALLOWED_HOSTS 域名格式非法 → 报错', () => {
-    expect(() => loadConfig(env({ BYOK_ALLOWED_HOSTS: 'http://' }))).toThrowError(/BYOK_ALLOWED_HOSTS/);
-    expect(() => loadConfig(env({ BYOK_ALLOWED_HOSTS: '*.example.com,..' }))).toThrowError(/BYOK_ALLOWED_HOSTS/);
-    expect(() => loadConfig(env({ BYOK_ALLOWED_HOSTS: 'bad_host!' }))).toThrowError(/BYOK_ALLOWED_HOSTS/);
+  it('旧 .env 里残留的 BYOK_ALLOWED_HOSTS 被忽略（不再参与校验，不会导致启动失败）', () => {
+    const cfg = loadConfig(env({ BYOK_ALLOWED_HOSTS: 'http://' }));
+    expect(cfg.port).toBe(3000);
   });
 
   it('报错信息不回显任何变量值（避免把密码 / 密钥打进日志）', () => {
@@ -90,19 +77,3 @@ describe('loadConfig', () => {
   });
 });
 
-describe('parseAllowedHosts', () => {
-  it('支持逗号 / 空格 / 分号分隔，去重并转小写', () => {
-    expect(parseAllowedHosts('API.DeepSeek.com, api.openai.com；api.deepseek.com')).toEqual([
-      'api.deepseek.com',
-      'api.openai.com',
-    ]);
-  });
-
-  it('支持 *.example.com 与 * 通配', () => {
-    expect(parseAllowedHosts('*.example.com,*')).toEqual(['*.example.com', '*']);
-  });
-
-  it('粘贴完整 URL 时只取主机名', () => {
-    expect(parseAllowedHosts('https://api.moonshot.cn/v1/')).toEqual(['api.moonshot.cn']);
-  });
-});

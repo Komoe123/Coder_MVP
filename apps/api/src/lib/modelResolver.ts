@@ -36,21 +36,6 @@ export function readModelHeaders(headers: HeadersLike): ModelHeaders {
   };
 }
 
-/** 主机白名单匹配：精确域名 / *.example.com（含自身与子域）/ *（任意公网 https 域名） */
-export function isHostAllowed(host: string, allowed: readonly string[]): boolean {
-  const h = host.toLowerCase();
-  return allowed.some((ruleRaw) => {
-    const rule = ruleRaw.trim().toLowerCase();
-    if (!rule) return false;
-    if (rule === '*') return true;
-    if (rule.startsWith('*.')) {
-      const suffix = rule.slice(2);
-      return h === suffix || h.endsWith(`.${suffix}`);
-    }
-    return h === rule;
-  });
-}
-
 function ipv4ToInt(ip: string): number | null {
   const parts = ip.split('.');
   if (parts.length !== 4) return null;
@@ -131,13 +116,13 @@ export function isPrivateIp(ip: string): boolean {
 }
 
 /**
- * 校验并规范化用户手填的模型 Base URL：
+ * 校验并规范化用户手填的模型 Base URL（不设域名白名单，允许任意公网 https 接口）：
  * - 必须 https（禁止把明文 Key 发到 http 地址）
  * - 不能带账号密码、查询串、锚点
- * - 域名必须在白名单内（BYOK_ALLOWED_HOSTS），且不能是内网 / 环回 / 元数据 IP
+ * - 不能直接使用 IP 地址（内网 / 环回 / 元数据地址由出站前 DNS 解析检查再兜底）
  * 返回去掉末尾斜杠的 Base URL。
  */
-export function validateByokBaseUrl(raw: string | undefined, allowedHosts: readonly string[]): string {
+export function validateByokBaseUrl(raw: string | undefined): string {
   const input = (raw ?? '').trim();
   if (!input) {
     throw new HttpError(400, 'API_KEY_REQUIRED', '尚未填写 Base URL，请到「设置 → 模型接入」填写（例如 https://api.deepseek.com/v1）');
@@ -167,13 +152,6 @@ export function validateByokBaseUrl(raw: string | undefined, allowedHosts: reado
   if (isIP(host) !== 0) {
     throw new HttpError(400, 'BASE_URL_NOT_ALLOWED', 'Base URL 不能直接使用 IP 地址，请填写域名');
   }
-  if (!isHostAllowed(host, allowedHosts)) {
-    throw new HttpError(
-      400,
-      'BASE_URL_NOT_ALLOWED',
-      `Base URL 域名 ${host} 不在平台允许的列表内，请联系部署者把它加入 BYOK_ALLOWED_HOSTS`,
-    );
-  }
   const pathname = url.pathname.replace(/\/+$/, '');
   return `${url.origin}${pathname}`;
 }
@@ -184,7 +162,7 @@ const defaultLookup: LookupFn = async (host) =>
   lookup(host, { all: true, verbatim: true }) as unknown as Array<{ address: string; family: number }>;
 
 /**
- * 出站前再做一次 DNS 解析检查，防止白名单域名被指向内网 / 云元数据地址（DNS rebinding 类 SSRF）。
+ * 出站前再做一次 DNS 解析检查，防止用户填写的域名被指向内网 / 云元数据地址（DNS rebinding 类 SSRF）。
  * DNS 解析失败直接报错（该域名当前不可达）。
  */
 export async function assertByokTargetResolvesPublic(baseUrl: string, lookupFn: LookupFn = defaultLookup): Promise<void> {
@@ -215,8 +193,8 @@ export interface ByokInputs {
 }
 
 /** 从请求头解析用户自带的 Base URL / 模型 / Key，并做完整校验（不发起网络请求） */
-export function requireByokInputs(headers: ModelHeaders, config: AppConfig): ByokInputs {
-  const baseUrl = validateByokBaseUrl(headers.byokBaseUrl, config.byokAllowedHosts);
+export function requireByokInputs(headers: ModelHeaders, _config: AppConfig): ByokInputs {
+  const baseUrl = validateByokBaseUrl(headers.byokBaseUrl);
   const model = (headers.byokModel ?? '').trim();
   const apiKey = (headers.byokKey ?? '').trim();
   if (!model) throw new HttpError(400, 'API_KEY_REQUIRED', '尚未填写模型名称，请到「设置 → 模型接入」填写');

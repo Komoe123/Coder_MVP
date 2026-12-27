@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { SessionBootstrapResponse } from '@atoms/shared';
 import * as api from '../../lib/api';
 import { ApiRequestError } from '../../lib/api';
 import {
@@ -32,7 +31,6 @@ function MsgLine({ msg }: { msg: Msg }) {
 }
 
 export default function Settings() {
-  const [boot, setBoot] = useState<SessionBootstrapResponse | null>(null);
   const [bootErr, setBootErr] = useState<string | null>(null);
 
   // ---- BYOK 列表（可配置多个 Base URL / 模型 / Key，MVP 必填）----
@@ -60,8 +58,8 @@ export default function Settings() {
     let cancelled = false;
     api
       .bootstrapSession()
-      .then((r) => {
-        if (!cancelled) setBoot(r);
+      .then(() => {
+        /* 会话引导仅为确保访客 Cookie；错误仅提示，不阻塞配置 */
       })
       .catch((err: unknown) => {
         if (!cancelled) setBootErr(err instanceof ApiRequestError ? err.message : '加载失败');
@@ -71,15 +69,13 @@ export default function Settings() {
     };
   }, []);
 
-  const allowedHosts = boot?.byokAllowedHosts ?? [];
-
   function refreshByok(): void {
     setEntries(listByokEntries());
     setActiveId(getActiveByok()?.id ?? null);
   }
 
   function checkForm(): string | null {
-    const v = validateBaseUrlInput(baseUrl, allowedHosts);
+    const v = validateBaseUrlInput(baseUrl);
     if (!v.ok) return v.message;
     if (!byokModel.trim()) return '请填写模型名称（例如 deepseek-chat / gpt-4o-mini）';
     if (!byokKey.trim()) return '请填写 API Key';
@@ -93,7 +89,7 @@ export default function Settings() {
       setByokMsg({ kind: 'err', text: invalid });
       return;
     }
-    const v = validateBaseUrlInput(baseUrl, allowedHosts);
+    const v = validateBaseUrlInput(baseUrl);
     if (!v.ok) return;
     setByokBusy('test');
     setByokMsg(null);
@@ -113,7 +109,7 @@ export default function Settings() {
       setByokMsg({ kind: 'err', text: invalid });
       return;
     }
-    const v = validateBaseUrlInput(baseUrl, allowedHosts);
+    const v = validateBaseUrlInput(baseUrl);
     if (!v.ok) return;
     const entry = addByokEntry({ name, baseUrl: v.baseUrl, model: byokModel, apiKey: byokKey });
     refreshByok();
@@ -308,19 +304,8 @@ export default function Settings() {
             </label>
           </div>
           <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
-            必须使用 https 域名；服务端只允许访问白名单内的接口域名
-            {boot ? (
-              allowedHosts.length > 0 && allowedHosts[0] !== '*' ? (
-                <>
-                  ：<span className="font-mono text-slate-500">{allowedHosts.join('、')}</span>
-                </>
-              ) : (
-                '（当前放开了任意公网 https 域名）'
-              )
-            ) : !bootErr ? (
-              '，加载中…'
-            ) : null}
-            。常见地址：DeepSeek <span className="font-mono">https://api.deepseek.com/v1</span>、OpenAI{' '}
+            必须使用 https 域名（任意公网接口均可，不设域名白名单；禁止内网 / 环回 / 元数据地址与重定向）。
+            常见地址：DeepSeek <span className="font-mono">https://api.deepseek.com/v1</span>、OpenAI{' '}
             <span className="font-mono">https://api.openai.com/v1</span>、硅基流动 <span className="font-mono">https://api.siliconflow.cn/v1</span>。
           </p>
           <div className="mt-3 flex flex-wrap gap-2 text-xs">

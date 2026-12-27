@@ -97,7 +97,6 @@ function makeConfig(over: Partial<AppConfig> = {}): AppConfig {
     version: '0.1.0',
     maxConcurrentRuns: 3,
     ipHourlyRateLimit: 30,
-    byokAllowedHosts: ['api.deepseek.com'],
     gitAllowedHosts: [],
     gitRepoPrefix: 'atoms-',
     gitDefaultVisibility: 'private',

@@ -81,10 +81,9 @@ export function baseUrlHost(baseUrl: string): string {
   }
 }
 
-/** 前端预校验：与后端 validateByokBaseUrl 同口径，提交前先给出可读提示 */
+/** 前端预校验：与后端 validateByokBaseUrl 同口径（不限域名，只要求 https / 非 IP / 无凭据与查询串） */
 export function validateBaseUrlInput(
   raw: string,
-  allowedHosts: readonly string[],
 ): { ok: true; baseUrl: string } | { ok: false; message: string } {
   const baseUrl = normalizeBaseUrl(raw);
   if (!baseUrl) return { ok: false, message: '请填写 Base URL，例如 https://api.deepseek.com/v1' };
@@ -102,25 +101,7 @@ export function validateBaseUrlInput(
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) {
     return { ok: false, message: 'Base URL 不能直接使用 IP 地址，请填写域名' };
   }
-  if (allowedHosts.length > 0 && !isHostAllowed(host, allowedHosts)) {
-    return { ok: false, message: `域名 ${host} 不在平台允许的列表内（联系部署者加入 BYOK_ALLOWED_HOSTS）` };
-  }
   return { ok: true, baseUrl: `${url.origin}${url.pathname.replace(/\/+$/, '')}` };
-}
-
-/** 与后端 isHostAllowed 一致：精确域名 / *.example.com / * */
-export function isHostAllowed(host: string, allowed: readonly string[]): boolean {
-  const h = host.toLowerCase();
-  return allowed.some((ruleRaw) => {
-    const rule = ruleRaw.trim().toLowerCase();
-    if (!rule) return false;
-    if (rule === '*') return true;
-    if (rule.startsWith('*.')) {
-      const suffix = rule.slice(2);
-      return h === suffix || h.endsWith(`.${suffix}`);
-    }
-    return h === rule;
-  });
 }
 
 function isEntry(v: unknown): v is ByokEntry {

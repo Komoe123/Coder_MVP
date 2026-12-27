@@ -30,9 +30,7 @@ const envSchema = z.object({
   MAX_CONCURRENT_RUNS: intWithDefault(3, 1),
   IP_HOURLY_RATE_LIMIT: intWithDefault(30, 1),
   TRIAL_ACCESS_CODE: optionalStr,
-  // 必填：MVP 不设平台额度，模型一律走访客自带 API Key。
-  // 这里声明允许用户手填的 Base URL 域名白名单（逗号分隔，支持 *.example.com 与 *），同时也是 SSRF 防线。
-  BYOK_ALLOWED_HOSTS: optionalStr,
+  // MVP 不设平台额度，模型一律走访客自带 API Key；Base URL 不限域名，但仍校验 https / 非 IP / 公网解析。
   GIT_ALLOWED_HOSTS: optionalStr,
   GIT_REPO_PREFIX: strWithDefault('atoms-'),
   GIT_DEFAULT_VISIBILITY: z.preprocess(emptyToUndefined, z.enum(['private', 'public']).default('private')),
@@ -80,8 +78,6 @@ export interface AppConfig {
   maxConcurrentRuns: number;
   ipHourlyRateLimit: number;
   trialAccessCode?: string;
-  /** 允许用户手填的模型 Base URL 主机白名单（小写；可为精确域名、*.suffix 或 *） */
-  byokAllowedHosts: string[];
   gitAllowedHosts: string[];
   gitRepoPrefix: string;
   gitDefaultVisibility: 'private' | 'public';
@@ -110,71 +106,6 @@ export class ConfigError extends Error {
   }
 }
 
-const HOST_RE = /^(\*|\*\.[a-z0-9.-]+|[a-z0-9.-]+)$/;
-
-function normalizeHostEntry(raw: string): string {
-  let value = raw.trim().toLowerCase();
-  if (!value) return '';
-  // 兼容管理员直接粘贴完整 URL 的写法：只取 hostname
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
-    try {
-      value = new URL(value).hostname.toLowerCase();
-    } catch {
-      throw new ConfigError(`[config] BYOK_ALLOWED_HOSTS 中的地址无法解析为域名：${raw}`);
-    }
-  }
-  value = value.replace(/\/+$/, '');
-  if (!HOST_RE.test(value) || value.includes('..') || value.startsWith('.') || value.endsWith('.')) {
-    throw new ConfigError(`[config] BYOK_ALLOWED_HOSTS 中的域名格式不正确：${raw}`);
-  }
-  return value;
-}
-
-/**
- * 解析 BYOK_ALLOWED_HOSTS：
- * - 推荐写法：逗号分隔域名，如 `api.deepseek.com,api.openai.com`；支持 *.example.com 通配与 *（放开任意公网 https 域名）
- * - 兼容旧版（v0.7）JSON 数组写法：[{"id":"deepseek","label":"DeepSeek","baseUrl":"https://api.deepseek.com/v1"}]
- */
-export function parseAllowedHosts(raw: string | undefined): string[] {
-  if (!raw || raw.trim() === '') return [];
-  const trimmed = raw.trim();
-  const out: string[] = [];
-
-  if (trimmed.startsWith('[')) {
-    let data: unknown;
-    try {
-      data = JSON.parse(trimmed);
-    } catch {
-      throw new ConfigError(
-        '[config] BYOK_ALLOWED_HOSTS 格式不正确：请填写逗号分隔的域名（如 api.deepseek.com,api.openai.com）',
-      );
-    }
-    if (!Array.isArray(data)) {
-      throw new ConfigError('[config] BYOK_ALLOWED_HOSTS 格式不正确：请填写逗号分隔的域名');
-    }
-    for (const item of data) {
-      const candidate =
-        typeof item === 'string'
-          ? item
-          : item && typeof item === 'object'
-            ? String((item as Record<string, unknown>).baseUrl ?? (item as Record<string, unknown>).host ?? '')
-            : '';
-      if (!candidate.trim()) {
-        throw new ConfigError('[config] BYOK_ALLOWED_HOSTS 的旧版 JSON 元素缺少 baseUrl');
-      }
-      out.push(normalizeHostEntry(candidate));
-    }
-  } else {
-    for (const part of trimmed.split(/[\s,，;；]+/)) {
-      if (!part.trim()) continue;
-      out.push(normalizeHostEntry(part));
-    }
-  }
-
-  const unique = [...new Set(out.filter(Boolean))];
-  return unique;
-}
-
 /**
  * 读取并校验环境变量：缺必填 / 格式不对时立即抛 ConfigError（启动 fail-fast）。
  * 不打印任何变量值，避免把密码或 Key 写进日志。
@@ -189,12 +120,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   const e = parsed.data;
 
-  const byokAllowedHosts = parseAllowedHosts(e.BYOK_ALLOWED_HOSTS);
-  if (byokAllowedHosts.length === 0) {
-    throw new ConfigError(
-      '[config] 未配置 BYOK_ALLOWED_HOSTS：本 MVP 不提供平台额度，必须至少配置一个允许用户填写的模型接口域名（如 api.deepseek.com）',
-    );
-  }
   const gitAllowedHosts = (e.GIT_ALLOWED_HOSTS ?? '')
     .split(',')
     .map((s) => s.trim().toLowerCase())
@@ -214,7 +139,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     maxConcurrentRuns: e.MAX_CONCURRENT_RUNS,
     ipHourlyRateLimit: e.IP_HOURLY_RATE_LIMIT,
     trialAccessCode: e.TRIAL_ACCESS_CODE,
-    byokAllowedHosts,
     gitAllowedHosts,
     gitRepoPrefix: e.GIT_REPO_PREFIX,
     gitDefaultVisibility: e.GIT_DEFAULT_VISIBILITY,

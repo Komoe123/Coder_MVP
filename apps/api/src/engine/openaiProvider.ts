@@ -53,7 +53,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
     try {
       res = await this.fetchImpl(`${this.baseUrl}/models`, {
         headers: { Authorization: `Bearer ${this.apiKey}`, Accept: 'application/json' },
-        // 禁止跟随重定向：防止 Base URL 通过 30x 把请求（含 Authorization）带到非白名单地址
+        // 禁止跟随重定向：防止 Base URL 通过 30x 把请求（含 Authorization）带到内网 / 未知地址
         redirect: 'error',
       });
     } catch {
