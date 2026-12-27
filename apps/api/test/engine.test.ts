@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import type { BuildEvent } from '@atoms/shared';
 import { MockProvider } from '../src/engine/mockProvider.js';
 import * as pipeline from '../src/engine/pipeline.js';
+import * as prompts from '../src/engine/prompts.js';
 import { validateFiles } from '../src/engine/validators.js';
 import { createOpenAIProvider } from '../src/engine/openaiProvider.js';
 import { EngineError, type LLMProvider, type LLMRequest } from '../src/engine/types.js';
@@ -207,6 +208,70 @@ describe('发布页 HTML 拼装', () => {
 });
 
 describe('OpenAI 兼容 Provider（SSE 解析）', () => {
+  it('不设输出上限：默认请求体不带 max_tokens；仅调用方显式指定时才带', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const server = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        seen.push(JSON.parse(raw) as Record<string, unknown>);
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n');
+        res.write('data: [DONE]\n\n');
+        res.end();
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const p = createOpenAIProvider({
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        apiKey: 'k',
+        model: 'm',
+        keySource: 'byok',
+      });
+      const drain = async (req: { maxTokens?: number }) => {
+        for await (const _ of p.stream({ stage: 'spec', system: 's', messages: [{ role: 'user', content: 'hi' }], ...req })) {
+          void _;
+        }
+      };
+      await drain({});
+      await drain({ maxTokens: 2048 });
+      expect(seen).toHaveLength(2);
+      expect('max_tokens' in (seen[0] ?? {})).toBe(false);
+      expect(seen[1]?.max_tokens).toBe(2048);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('各阶段提示词均不携带 maxTokens（输出不设限）', () => {
+    const spec = {
+      appName: '测试',
+      tagline: 'x',
+      views: [{ id: 'home', title: '首页', sections: [{ name: 'a', purpose: 'b', components: ['c'] }] }],
+      dataModel: [],
+      design: { style: 's', primaryColor: '#000', accentColor: '#111', tone: 't' },
+      outOfScope: [],
+    };
+    const plan = {
+      files: [],
+      routing: 'hash',
+      stateShape: {},
+      storeKeys: [],
+      domContract: [],
+      interactions: [],
+      apiRoutes: [],
+    };
+    expect(prompts.specPrompt(IDEA).maxTokens).toBeUndefined();
+    expect(prompts.planPrompt(IDEA, spec).maxTokens).toBeUndefined();
+    expect(
+      prompts.filePrompt('css', { idea: IDEA, spec, plan, existingFiles: { 'public/styles.css': 'body{}' }, instruction: '改色' }).maxTokens,
+    ).toBeUndefined();
+    expect(prompts.iteratePlanPrompt({ idea: IDEA, spec, files: {}, instruction: '改色' }).maxTokens).toBeUndefined();
+    expect(prompts.repairPrompt('css', 'body{}', ['x']).maxTokens).toBeUndefined();
+  });
+
   it('流式解析文本与 usage；401 映射为 PROVIDER_AUTH_FAILED', async () => {
     const server = createServer((req, res) => {
       if (req.headers.authorization !== 'Bearer test-key') {

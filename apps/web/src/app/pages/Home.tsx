@@ -112,7 +112,6 @@ export default function Home() {
           <textarea
             rows={3}
             value={idea}
-            maxLength={4000}
             onChange={(e) => setIdea(e.target.value)}
             placeholder="例如：帮我做一个社区咖啡店官网，有菜单和预约表单"
             className="w-full resize-none rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-800 outline-none transition focus:border-slate-400 focus:bg-white placeholder:text-slate-400"

@@ -75,8 +75,9 @@ export class OpenAICompatibleProvider implements LLMProvider {
       messages: [{ role: 'system', content: req.system }, ...req.messages],
       stream: true,
       stream_options: { include_usage: true },
-      max_tokens: req.maxTokens ?? 4096,
     };
+    // 不设输出 token 上限：不传 max_tokens，由模型/服务商自身决定最大输出（仅当调用方显式指定时才带）
+    if (req.maxTokens != null) body.max_tokens = req.maxTokens;
     if (req.json) body.response_format = { type: 'json_object' };
 
     let res: Response;

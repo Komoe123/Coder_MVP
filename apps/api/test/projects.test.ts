@@ -228,6 +228,11 @@ describe('项目 CRUD', () => {
     expect(tooShort.json().message).toContain('想法');
 
     const created = await app.inject({ method: 'POST', url: '/api/projects', headers: { cookie }, payload: { idea: IDEA } });
+    // 输入不设字数上限：超长想法（>1 万字符，含超过旧 4000 字与旧 1MB 请求体阈值以下的正常场景）应被接受
+    const longIdea = '做一个包含菜单、预约、活动与会员管理的社区咖啡店官网。'.repeat(400);
+    expect(longIdea.length).toBeGreaterThan(8000);
+    const longRes = await app.inject({ method: 'POST', url: '/api/projects', headers: { cookie }, payload: { idea: longIdea } });
+    expect(longRes.statusCode).toBe(201);
     const emptyTitle = await app.inject({
       method: 'PATCH',
       url: `/api/projects/${created.json().id}`,

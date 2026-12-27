@@ -321,16 +321,25 @@ async function generateOneFile(
   const path = filePathOf(file);
   emit({ type: 'stage_started', stage: 'code', file: path });
   const base = filePrompt(file, ctx);
-  // 带思考过程的推理模型（如 deepseek 系列）会先消耗 reasoning tokens 再输出正文，
-  // 单次上限过小会把文件内容截断成半截（语法必然不合法）。给足输出预算。
-  const MAX_TOKENS_TRY = [8000, 12000];
+  // 输出 token 不设上限（不向服务商传 max_tokens）；仍保留对 finish_reason=length 的识别与一次精简重试，
+  // 以兼容服务商自身对单次输出有硬上限（如推理模型 reasoning tokens 挤占输出）的情况。
+  const FILE_TRUNCATED_HINT =
+    '\n\n注意：你上一次输出因达到输出长度上限被截断，文件不完整。这次请在保持功能与结构完整的前提下更精简（合并重复规则、去掉冗余注释与重复选择器，控制在 300 行以内），确保输出完整结束。';
   let text = '';
   let truncated = false;
-  for (let attempt = 0; attempt < MAX_TOKENS_TRY.length; attempt++) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     throwIfAborted(signal);
+    const prompt =
+      attempt === 0
+        ? base
+        : {
+            ...base,
+            messages: base.messages.map((m, i) =>
+              i === base.messages.length - 1 ? { ...m, content: m.content + FILE_TRUNCATED_HINT } : m,
+            ),
+          };
     const req = {
-      ...base,
-      maxTokens: MAX_TOKENS_TRY[attempt],
+      ...prompt,
       stage: file,
       signal,
       payload: {
@@ -494,7 +503,6 @@ export async function validateAndRepair(
         provider,
         {
           ...base,
-          maxTokens: 12000,
           stage: 'repair',
           signal,
           payload: { idea: ctx.idea, spec: ctx.spec, plan: ctx.plan, file: path, content: files[path] ?? '', issues: fileIssues },

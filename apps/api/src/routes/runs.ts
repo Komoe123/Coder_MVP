@@ -17,7 +17,7 @@ export interface RunsRouteDeps {
 }
 
 const uuidSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
-const instructionSchema = z.object({ instruction: z.string().trim().min(4, '迭代指令至少 4 个字').max(2000, '迭代指令不超过 2000 字') });
+const instructionSchema = z.object({ instruction: z.string().trim().min(4, '迭代指令至少 4 个字') });
 const accessCodeSchema = z.object({ code: z.string().trim().min(1).max(100) });
 
 function requireVisitorId(request: FastifyRequest): string {

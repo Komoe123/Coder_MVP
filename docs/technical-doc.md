@@ -1,6 +1,6 @@
 # Atoms MVP · 完整技术文档
 
-> 版本：v0.9.0（对应代码 commit `edadd5c`，含 ADR-007 全栈与沙箱落地；v0.9 移除 BYOK Base URL 域名白名单，任意公网 https 接口可配置） · 应用版本号 `0.1.0`
+> 版本：v0.9.1（含 ADR-007 全栈与沙箱落地；v0.9 移除 BYOK Base URL 域名白名单，任意公网 https 接口可配置；v0.9.1 输入/输出均不设 token 与字数上限） · 应用版本号 `0.1.0`
 > 适用对象：接手维护 / 二次开发的工程师、部署与运维负责人
 > 相关文档：`docs/adr-007-app-sandbox.md`（全栈沙箱架构决策）、`docs/atoms-mvp-plan.md`（产品与方案演进，含 ADR）、`docs/deploy.md`（部署运维手册）、`README.md`（快速开始）
 
@@ -327,10 +327,10 @@ visitors 1──n projects 1──n project_versions
 - **`GET /healthz`**：`SELECT 1` 成功 → 200 `{ ok:true, version, uptimeMs, checks:{db:"up"}, ts }`；否则 503 且 `ok:false, db:"down"`。
 - **`POST /api/session/bootstrap`**：返回 `SessionBootstrapResponse`：`{ ok:true, accessRequired, byokRequired:true }`（v0.9 起已移除 `byokAllowedHosts`）。`accessRequired = 配置了 TRIAL_ACCESS_CODE 且当前 Cookie 未通过访问码校验`。注意响应中**没有** `byokProviders / quota / modelModes`（v0.7 起已移除，e2e 断言其不存在）。
 - **`POST /api/access-code`**：body `{ code }`；限流 10 次 / 10 分钟 / IP；校验失败 403 `ACCESS_CODE_REQUIRED`；成功设置 `tpass` Cookie（HMAC-SHA256(`trial:${code}`, `SESSION_SECRET`)，30 天）。
-- **项目 CRUD**：`idea` 4–4000 字、`title` ≤80 字；未给 title 时取想法首行压缩后前 24 字；id 非 UUID 直接 404；所有查询带 `visitor_id` 过滤，越权统一 404；删除返回 204（204 无响应体，前端 `request()` 特判）。
+- **项目 CRUD**：`idea` ≥4 字（**不设字数上限**，v0.9.1 起移除 4000 字限制；请求体上限放宽到 64MB 仅防异常超大请求）、`title` ≤80 字；未给 title 时取想法首行压缩后前 24 字；id 非 UUID 直接 404；所有查询带 `visitor_id` 过滤，越权统一 404；删除返回 204（204 无响应体，前端 `request()` 特判）。
 - **`POST /api/projects/:id/spec`**：先 `precheckRun`（见 §5.3），再 `createSpecRun`，返回 201 `{ runId }`。
 - **`POST /api/runs/:id/confirm`**：仅 `kind=initial && status=awaiting_confirm` 可确认；内存模型缺失 → 409 `API_KEY_REQUIRED`；确认后状态改 `queued` 重新入队。
-- **`POST /api/projects/:id/iterate`**：body `{ instruction }`（4–2000 字）；要求项目已有版本（`currentVersion ≥ 1`），否则 400 `VALIDATION_FAILED`；返回 201 `{ runId }`。
+- **`POST /api/projects/:id/iterate`**：body `{ instruction }`（≥4 字，**不设字数上限**，v0.9.1 起移除 2000 字限制）；要求项目已有版本（`currentVersion ≥ 1`），否则 400 `VALIDATION_FAILED`；返回 201 `{ runId }`。
 - **`POST /api/runs/:id/cancel`**：终态直接返回 ok；否则移出队列、`abort()` 控制器、删除内存模型、置 `cancelled`、恢复项目状态并写 `run_status` 事件。
 - **`GET /api/runs/:id`**：`GenerationRunDto`。**`GET /api/projects/:id/runs/latest`**：`{ data: run | null }`。
 - **`GET /api/runs/:id/events`**：SSE（见 §5.5）。
@@ -488,7 +488,7 @@ type BuildEvent =
 | 规则 | 详情 |
 |---|---|
 | 必需文件 | 七文件（`APP_FILES`）必须齐全且非空（trim 后） |
-| 大小上限 | 每个文件 ≤ 200 KB（按 UTF-8 字节） |
+| 大小上限 | 每个文件 ≤ 200 KB（按 UTF-8 字节，防止异常超大输出；属校验规则，非模型输出上限） |
 | 路径白名单 | 仅允许 `APP_FILES` 中的七个路径 |
 | HTML 结构 | `public/index.html` 必须含 `id="app"`、引用 `app.js` 与 `styles.css`；`public/admin.html` 必须引用 `admin.js` 且含 `type="password"` |
 | CSS 语法 | `public/styles.css` 的 `{` 与 `}` 数量必须相等 |
@@ -498,7 +498,7 @@ type BuildEvent =
 
 ### 6.6 模型客户端（`engine/openaiProvider.ts`）
 
-- 请求 `POST {baseUrl}/chat/completions`：`model`、`system` + `messages`、`stream: true`、`stream_options: {include_usage: true}`、`max_tokens`（默认 4096，spec/plan 1200，文件 4000）；`req.json` 时加 `response_format: {type:'json_object'}`。
+- 请求 `POST {baseUrl}/chat/completions`：`model`、`system` + `messages`、`stream: true`、`stream_options: {include_usage: true}`、**不传 `max_tokens`（输出不设 token 上限，由模型/服务商决定最大输出；仅当调用方显式传 `maxTokens` 时才带）**；`req.json` 时加 `response_format: {type:'json_object'}`。
 - `redirect: 'error'`：禁止跟随重定向，防止 `Authorization` 被 30x 带到非白名单地址。
 - **400 降级**：带 `response_format` 时若服务商返回 400，去掉该字段自动重试一次（由容错 JSON 解析兜底）。
 - SSE 解析：按行读 `data:`，`[DONE]` 结束，取 `choices[0].delta.content` 作为 `text`，`usage.prompt_tokens/completion_tokens` 作为用量增量。
@@ -782,9 +782,9 @@ type BuildEvent =
 |---|---|---|
 | `test/config.test.ts` | 9 | 必填校验、移除白名单后旧变量被忽略、`GIT_*` 默认值、fail-fast 等 |
 | `test/byokBaseUrl.test.ts` | 7 | `validateByokBaseUrl`（https、IP、查询串、凭据、任意公网域名通过）、私网 IP 判定、DNS 解析校验（已移除 `isHostAllowed`） |
-| `test/engine.test.ts` | 6 | `MockProvider` 跑通 spec→plan→**七文件**→校验→迭代；校验规则（缺文件 / JS 语法 / CSS 花括号 / 后台与 server 规则）；OpenAI Provider 的 401/400 降级；发布 HTML 与 CSP；Git 的 `resolveGitPlatform / mapGitFailure / redactSecrets / authConfigEnv`；`readModelHeaders / resolveActiveModel` |
+| `test/engine.test.ts` | 10 | `MockProvider` 跑通 spec→plan→**七文件**→校验→迭代；校验规则（缺文件 / JS 语法 / CSS 花括号 / 后台与 server 规则）；截断重试（finish_reason=length）；Provider 默认不传 max_tokens；各阶段提示词不带 maxTokens；OpenAI Provider 的 401/400 降级；发布 HTML 与 CSP；Git 的 `resolveGitPlatform / mapGitFailure / redactSecrets / authConfigEnv`；`readModelHeaders / resolveActiveModel` |
 | `test/health.test.ts` | 6 | `/healthz` 200/503、404 契约、错误处理、日志脱敏配置 |
-| `test/projects.test.ts` | 12 | `bootstrap` 响应形状、访客 Cookie、项目 CRUD、越权 404、输入校验、访问码流程 |
+| `test/projects.test.ts` | 12 | `bootstrap` 响应形状、访客 Cookie、项目 CRUD、越权 404、输入校验（含超长想法不再被拒）、访问码流程 |
 | `test/sandbox.test.ts`（T14 新增） | 8 | Docker 容器创建参数（User `1000:1000`、ReadonlyRootfs、Memory 256MB、NanoCpus 0.5、只读 bind、SecurityOpt/CapDrop、PortBindings、NetworkMode）；start/stop/remove 状态机；`demuxDockerLogs`；`sealSecret/openSecret` 与口令格式；容器名/schema 名派生 |
 | `test/sandboxService.test.ts`（T14 新增） | 6 | `ensureRecord` 端口递增分配与口令封装、`startWithFiles` 全流程（写文件、建 schema、环境变量含 `search_path`、容器规格、探活）、启动失败回退 `error` 与日志、SQL 注入校验（拒 DROP/TRUNCATE）、`remove` 清理 |
 
@@ -792,7 +792,7 @@ type BuildEvent =
 
 ### 13.2 线上 e2e（`.workbuddy/tools/e2e-byok.mjs`，14 项全 PASS）
 
-对线上 `http://<服务器IP>` 执行：`/healthz` 200 且 db up；bootstrap 返回 `byokRequired:true`，且不含 `byokProviders/quota/modelModes`（v0.9 起也不含 `byokAllowedHosts`）；创建项目 201；`/spec` 缺全部模型头 → 400 `API_KEY_REQUIRED`；缺 Base URL → 400 `API_KEY_REQUIRED`；http Base URL → 400 `BASE_URL_NOT_ALLOWED`；IP Base URL → 400 `BASE_URL_NOT_ALLOWED`；非白名单域名 → 400 `BASE_URL_NOT_ALLOWED`；缺模型名 → 400 `API_KEY_REQUIRED`；缺 Key → 400 `API_KEY_REQUIRED`；`/iterate` 缺头 → 400 `API_KEY_REQUIRED`；`/byok/test` 假 Key → 非 500 且返回可读 code；`/byok/test` 非白名单 → 400 `BASE_URL_NOT_ALLOWED`（不发外网请求）；删除项目 204。
+对线上 `http://<服务器IP>` 执行（v0.9 起已移除域名白名单，原「非白名单域名 → 400 BASE_URL_NOT_ALLOWED」断言改为「非白名单公网 https 域名可达并返回 PROVIDER_AUTH_FAILED」）：`/healthz` 200 且 db up；bootstrap 返回 `byokRequired:true`，且不含 `byokProviders/quota/modelModes`（v0.9 起也不含 `byokAllowedHosts`）；创建项目 201；`/spec` 缺全部模型头 → 400 `API_KEY_REQUIRED`；缺 Base URL → 400 `API_KEY_REQUIRED`；http Base URL → 400 `BASE_URL_NOT_ALLOWED`；IP Base URL → 400 `BASE_URL_NOT_ALLOWED`；非白名单域名 → 400 `BASE_URL_NOT_ALLOWED`；缺模型名 → 400 `API_KEY_REQUIRED`；缺 Key → 400 `API_KEY_REQUIRED`；`/iterate` 缺头 → 400 `API_KEY_REQUIRED`；`/byok/test` 假 Key → 非 500 且返回可读 code；`/byok/test` 非白名单 → 400 `BASE_URL_NOT_ALLOWED`（不发外网请求）；删除项目 204。
 
 ### 13.3 已完成的运行验证
 

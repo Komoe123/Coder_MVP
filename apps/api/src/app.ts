@@ -57,6 +57,9 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
             redact: { paths: LOG_REDACT_PATHS, censor: '[REDACTED]' },
           },
     trustProxy: true,
+    // 不限制输入体积：Fastify 默认 1MB 请求体上限（对超长想法/迭代指令/文件内容过小），这里放大到 64MB。
+    // 仅为防异常超大请求的保护性上限，正常输入不设字数限制。
+    bodyLimit: 64 * 1024 * 1024,
   });
 
   // 把请求 ID 回写到响应头，便于排障与日志串联（Fastify 默认只内部生成，不写响应头）

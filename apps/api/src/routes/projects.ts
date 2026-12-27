@@ -15,7 +15,7 @@ const idSchema = z
   .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
 
 const createSchema = z.object({
-  idea: z.string().trim().min(4, '想法至少 4 个字').max(4000, '想法不超过 4000 字'),
+  idea: z.string().trim().min(4, '想法至少 4 个字'),
   title: z.string().trim().min(1).max(80).optional(),
 });
 
