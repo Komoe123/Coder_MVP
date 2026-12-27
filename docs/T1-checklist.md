@@ -103,4 +103,4 @@ bash scripts/smoke-t1.sh               # 期望：全部 PASS，退出码 0
 ## 6. 关于「源码提交到 Git」的两层含义
 
 1. **我们自己的代码**：已在仓库根执行 `git init -b main` 并提交 `7fde37c`（49 文件，`.env` 已忽略）。远程仓库地址你定，`git remote add origin <url> && git push -u origin main` 即可。
-2. **生成的应用源码**：已写进方案 v0.5（§5.5 / §9.6 / M0-T12）—— 工作台「提交到 Git」按钮 → 把当前版本 `index.html` / `styles.css` / `app.js` / `README.md` 以一次 commit 推到用户指定的仓库（HTTPS + PAT，`GIT_ALLOWED_HOSTS` 白名单，token 只存浏览器、不落库不写日志，commit message 取 changelog）。T1 只预装了 `git` 与白名单变量；接口、表、弹窗在 T12 实现。若你想改为 OAuth 一键授权 + 自动建仓，直接说。
+2. **生成的应用源码**：已写进方案 v0.6（§5.5 / §9.6 / M0-T12）—— 平台**默认内置 Git MCP（`git_mcp`）**，用户只填「平台（GitHub）+ 账户 + Token」；工作台「提交到 Git」后由 `git_mcp` 自动建仓（默认私有 `atoms-<slug>`）/ 复用，把 `index.html` / `styles.css` / `app.js` / `README.md` 作为一次 commit 推送（commit message 取 changelog）。Token 只存浏览器、不落库不写日志。T1 已预装 `git` 与 `GIT_ALLOWED_HOSTS` / `GIT_REPO_PREFIX` / `GIT_DEFAULT_VISIBILITY` 占位；MCP 服务、接口、表与弹窗在 T12 实现。

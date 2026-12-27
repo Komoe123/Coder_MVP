@@ -173,7 +173,7 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 - 业务表与接口（T2）、模型调用与 prompt（T3）、服务端生成调度与 SSE（T4）、自动修复（T5）、工作台与预览沙箱（T6）、版本迭代（T7）、发布与导出（T8）、配额 / 限流 / 访问码（T9）、BYOK（T10）、部署上线与备份监控（T11）、**源码提交到 Git（T12）**。
 - 不做 HTTPS（T11 上线时启用 Caddy 自动 HTTPS）、不做 CI/CD、K8s、Redis、多环境。
 
-## 后续：源码提交到 Git（T12 预告）
+## 后续：源码提交到 Git（T12 预告：默认内置 Git MCP）
 
-T1 已做的准备：API 运行镜像预装 `git`（`apps/api/Dockerfile`）、`.env.example` 预留 `GIT_ALLOWED_HOSTS` 白名单占位。
-T12 将接入：`POST /api/projects/:id/git/push` —— 把当前版本的 `index.html / styles.css / app.js / README.md` 提交并推送到用户指定的 Git 仓库（HTTPS + Personal Access Token），一行版本一个 commit（commit message 取 changelog）；Token 由浏览器保存并随单次请求传入，服务端不落库、不写日志。
+T1 已做的准备：API 运行镜像预装 `git`（`apps/api/Dockerfile`）、`.env.example` 预留 `GIT_ALLOWED_HOSTS` / `GIT_REPO_PREFIX` / `GIT_DEFAULT_VISIBILITY` 占位。
+T12 将接入**平台默认自带的 Git MCP（`git_mcp`）**：用户在设置里只填「平台（GitHub）+ 账户 + Token」→ 测试连接；工作台点「提交到 Git」后，由 `git_mcp`（`git_whoami / git_ensure_repo / git_commit_files / git_push`）自动在账号下创建（默认私有，`atoms-<slug>`）或复用仓库，把 `index.html / styles.css / app.js / README.md` 作为一次 commit 推送（commit message 取 changelog）。Token 只存浏览器 `localStorage`，随单次请求头传入，服务端不落库、不写日志。
