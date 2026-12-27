@@ -3,6 +3,7 @@ import { config as loadDotenv } from 'dotenv';
 import { ConfigError, loadConfig } from './lib/config.js';
 import { createDb, type DbHandle } from './db/client.js';
 import { createPgRepos } from './repos/index.js';
+import { RunService } from './jobs/runService.js';
 import { buildApp } from './app.js';
 
 // 本机直跑（pnpm dev / node dist/server.js）时读取仓库根目录的 .env；容器内由 env 注入、文件不存在则跳过
@@ -28,11 +29,22 @@ async function main(): Promise<void> {
     connectionTimeoutMillis: config.databaseConnectTimeoutMs,
   });
 
+  const runService = new RunService({ db, config });
   const app = await buildApp({
     config,
     checkDb: () => db.check(),
     repos: createPgRepos(db),
+    runService,
   });
+
+  try {
+    const recovered = await runService.recover();
+    if (recovered.failedRuns > 0) {
+      app.log.warn({ failedRuns: recovered.failedRuns }, '启动恢复：上次未完成的运行已标记失败');
+    }
+  } catch (err) {
+    app.log.error({ err }, '启动恢复失败（继续启动）');
+  }
 
   let shuttingDown = false;
   const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
@@ -62,6 +74,10 @@ async function main(): Promise<void> {
 
   try {
     await app.listen({ port: config.port, host: config.host });
+    app.log.info(
+      { platform: config.platform.mode, model: config.platform.defaultModel, maxRuns: config.maxConcurrentRuns },
+      'Atoms Builder API 已启动',
+    );
   } catch (err) {
     app.log.error({ err }, '服务启动失败');
     await db.close().catch(() => undefined);

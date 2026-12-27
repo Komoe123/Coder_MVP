@@ -4,6 +4,7 @@ import { buildApp } from '../src/app.js';
 import { InMemoryVisitorsRepo } from '../src/repos/visitors.js';
 import { InMemoryProjectsRepo } from '../src/repos/projects.js';
 import { hashVisitorToken } from '../src/lib/session.js';
+import { makeTestConfig } from './testConfig.js';
 
 interface TestCtx {
   app: FastifyInstance;
@@ -15,11 +16,7 @@ async function makeApp(opts: { appBaseUrl?: string } = {}): Promise<TestCtx> {
   const visitors = new InMemoryVisitorsRepo();
   const projects = new InMemoryProjectsRepo();
   const app = await buildApp({
-    config: {
-      logLevel: 'silent',
-      sessionSecret: 's'.repeat(32),
-      appBaseUrl: opts.appBaseUrl ?? 'http://localhost:8080',
-    },
+    config: makeTestConfig({ appBaseUrl: opts.appBaseUrl ?? 'http://localhost:8080' }),
     checkDb: async () => true,
     repos: { visitors, projects },
     logger: false,
@@ -90,7 +87,14 @@ describe('访客会话（Cookie）', () => {
     const { app } = await makeApp();
     const boot = await app.inject({ method: 'POST', url: '/api/session/bootstrap' });
     expect(boot.statusCode).toBe(200);
-    expect(boot.json()).toEqual({ ok: true, accessRequired: false });
+    expect(boot.json()).toMatchObject({
+      ok: true,
+      accessRequired: false,
+      quota: { visitorDailyInitial: 3, visitorDailyIterate: 10, platformDailyCap: 200 },
+      modelModes: [{ id: 'platform' }, { id: 'byok' }],
+      byokProviders: [],
+    });
+    const bootCookie = cookieOf(boot);
     const health = await app.inject({ method: 'GET', url: '/healthz' });
     expect(health.headers['set-cookie']).toBeUndefined();
     await app.close();

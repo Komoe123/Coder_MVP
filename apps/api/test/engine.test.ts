@@ -1,0 +1,204 @@
+import { describe, expect, it } from 'vitest';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { BuildEvent } from '@atoms/shared';
+import { MockProvider } from '../src/engine/mockProvider.js';
+import * as pipeline from '../src/engine/pipeline.js';
+import { validateFiles } from '../src/engine/validators.js';
+import { createOpenAIProvider } from '../src/engine/openaiProvider.js';
+import { EngineError, type LLMProvider, type LLMRequest } from '../src/engine/types.js';
+import { PUBLISH_CSP, buildPublishedHtml } from '../src/lib/publishHtml.js';
+import {
+  authConfigEnv,
+  mapGitFailure,
+  redactSecrets,
+  resolveGitPlatform,
+} from '../src/mcp/git/index.js';
+import { HttpError } from '../src/lib/errors.js';
+
+const IDEA = '帮我做一个社区咖啡店官网，有菜单和预约表单';
+
+describe('内置演示引擎跑通完整流水线', () => {
+  it('spec → plan → 三文件 → 校验 → 颜色迭代', async () => {
+    const provider = new MockProvider('mock-builder-v1');
+    const events: BuildEvent[] = [];
+    const emit = (e: BuildEvent): void => {
+      events.push(e);
+    };
+
+    const { spec } = await pipeline.generateSpec(provider, IDEA, emit);
+    expect(spec.appName).toBe('社区咖啡店');
+    expect(spec.views.length).toBeGreaterThanOrEqual(2);
+    expect(events.some((e) => e.type === 'spec_ready')).toBe(true);
+
+    const { plan } = await pipeline.generatePlan(provider, IDEA, spec, emit);
+    expect(plan.files.map((f) => f.path)).toEqual(['index.html', 'styles.css', 'app.js']);
+
+    const { files } = await pipeline.generateFiles(provider, { idea: IDEA, spec, plan }, emit);
+    expect(Object.keys(files).sort()).toEqual(['app.js', 'index.html', 'styles.css']);
+    expect(validateFiles(files)).toEqual([]);
+    expect(events.filter((e) => e.type === 'file_done')).toHaveLength(3);
+
+    const iter = await pipeline.iterateFiles(
+      provider,
+      { idea: IDEA, spec, plan, files, instruction: '把主色改成墨绿' },
+      emit,
+    );
+    expect(iter.changed).toEqual(['styles.css']);
+    expect(iter.files['styles.css']).toContain('--primary: #047857');
+    expect(validateFiles(iter.files)).toEqual([]);
+    expect(iter.changeSummary).toContain('墨绿');
+  });
+
+  it('校验能发现缺文件 / JS 语法错 / CSS 花括号不配对', () => {
+    const bad = validateFiles({
+      'index.html': '<html><body><div id="app"></div></body></html>',
+      'styles.css': 'body { color: red; ',
+      'app.js': 'function broken( {',
+    });
+    const files = bad.map((b) => b.file);
+    expect(files).toContain('index.html');
+    expect(files).toContain('styles.css');
+    expect(files).toContain('app.js');
+    const missing = validateFiles({});
+    expect(missing.map((i) => i.message).join('|')).toContain('缺少');
+  });
+
+  it('自动修复：第一次生成坏了，修复一轮后通过', async () => {
+    const base = new MockProvider('mock-builder-v1');
+    const events: BuildEvent[] = [];
+    const emit = (e: BuildEvent): void => {
+      events.push(e);
+    };
+    const idea = IDEA;
+    const { spec } = await pipeline.generateSpec(base, idea, emit);
+    const { plan } = await pipeline.generatePlan(base, idea, spec, emit);
+
+    let brokenOnce = true;
+    const flaky: LLMProvider = {
+      keySource: 'platform',
+      model: 'flaky',
+      async *stream(req: LLMRequest) {
+        if (req.stage === 'js' && brokenOnce) {
+          brokenOnce = false;
+          yield { text: 'function broken( {' };
+          return;
+        }
+        yield* base.stream(req);
+      },
+    };
+
+    const { files } = await pipeline.generateFiles(flaky, { idea, spec, plan }, emit);
+    expect(validateFiles(files).length).toBeGreaterThan(0);
+
+    const rep = await pipeline.validateAndRepair(base, { idea, spec, plan, files }, emit);
+    expect(rep.rounds).toBe(1);
+    expect(validateFiles(rep.files)).toEqual([]);
+    expect(events.some((e) => e.type === 'repair')).toBe(true);
+  });
+});
+
+describe('发布页 HTML 拼装', () => {
+  it('内联 CSS/JS、去掉外链引用、注入 appStore 运行时、内容里的 $ 不被当成替换模式', () => {
+    const files = {
+      'index.html':
+        '<!doctype html><html><head><link rel="stylesheet" href="styles.css" /></head><body><div id="app"></div><script src="app.js"></script></body></html>',
+      'styles.css': 'body { color: red; } /* $& $1 $$ */',
+      'app.js': 'window.__x = "a$&b"; console.log("ok");',
+    };
+    const out = buildPublishedHtml(files);
+    expect(out).not.toContain('href="styles.css"');
+    expect(out).not.toContain('src="app.js"');
+    expect(out).toContain('<style>');
+    expect(out).toContain('/* $& $1 $$ */');
+    expect(out).toContain('window.__x = "a$&b"');
+    expect(out).toContain('window.appStore');
+    expect(PUBLISH_CSP).toContain('sandbox allow-scripts');
+  });
+});
+
+describe('OpenAI 兼容 Provider（SSE 解析）', () => {
+  it('流式解析文本与 usage；401 映射为 PROVIDER_AUTH_FAILED', async () => {
+    const server = createServer((req, res) => {
+      if (req.headers.authorization !== 'Bearer test-key') {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end('{"error":{"message":"bad key"}}');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write('data: {"choices":[{"delta":{"content":"你"}}]}\n\n');
+      res.write('data: {"choices":[{"delta":{"content":"好"}}]}\n\n');
+      res.write('data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2}}\n\n');
+      res.write('data: [DONE]\n\n');
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+
+    try {
+      const ok = createOpenAIProvider({
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        apiKey: 'test-key',
+        model: 'm',
+        keySource: 'platform',
+      });
+      let text = '';
+      let prompt = 0;
+      let completion = 0;
+      for await (const chunk of ok.stream({ stage: 'spec', system: 's', messages: [{ role: 'user', content: 'hi' }] })) {
+        if (chunk.text) text += chunk.text;
+        if (chunk.usage) {
+          prompt += chunk.usage.prompt;
+          completion += chunk.usage.completion;
+        }
+      }
+      expect(text).toBe('你好');
+      expect(prompt).toBe(5);
+      expect(completion).toBe(2);
+
+      const bad = createOpenAIProvider({
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        apiKey: 'wrong-key',
+        model: 'm',
+        keySource: 'byok',
+      });
+      let caught: unknown;
+      try {
+        for await (const _ of bad.stream({ stage: 'spec', system: 's', messages: [{ role: 'user', content: 'hi' }] })) {
+          void _;
+        }
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(EngineError);
+      expect((caught as EngineError).code).toBe('PROVIDER_AUTH_FAILED');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe('内置 git_mcp 纯函数', () => {
+  it('脱敏、鉴权注入、平台白名单与错误映射', () => {
+    const redacted = redactSecrets('fatal: Authentication failed for abc-secret-token', ['abc-secret-token']);
+    expect(redacted).not.toContain('abc-secret-token');
+    const env = authConfigEnv('tok123');
+    const decoded = Buffer.from(String(env.GIT_CONFIG_VALUE_0).replace('Authorization: Basic ', ''), 'base64').toString('utf8');
+    expect(decoded).toBe('x-access-token:tok123');
+    expect(env.GIT_CONFIG_KEY_0).toBe('http.extraHeader');
+
+    expect(resolveGitPlatform('github', ['github.com']).host).toBe('github.com');
+    let err: unknown;
+    try {
+      resolveGitPlatform('github', []);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(HttpError);
+    expect((err as HttpError).code).toBe('GIT_HOST_NOT_ALLOWED');
+
+    expect(mapGitFailure('remote: Authentication failed for user', false).code).toBe('GIT_AUTH_FAILED');
+    expect(mapGitFailure('! [rejected] main -> main (fetch first)', false).code).toBe('GIT_PUSH_REJECTED');
+    expect(mapGitFailure('Could not resolve host: github.com', false).code).toBe('GIT_UNREACHABLE');
+  });
+});

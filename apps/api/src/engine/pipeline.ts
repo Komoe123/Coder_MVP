@@ -1,0 +1,411 @@
+import { z } from 'zod';
+import type { BuildEvent, BuildPlan, BuildSpec } from '@atoms/shared';
+import {
+  EngineError,
+  addUsage,
+  zeroUsage,
+  type LLMProvider,
+  type LLMRequest,
+  type LLMUsage,
+} from './types.js';
+import {
+  filePrompt,
+  filePathOf,
+  iteratePlanPrompt,
+  planPrompt,
+  repairPrompt,
+  specPrompt,
+  type FileKey,
+} from './prompts.js';
+import { validateFiles, type ValidationIssue } from './validators.js';
+
+export const specSchema = z.object({
+  appName: z.string().min(1).max(60),
+  tagline: z.string().max(120),
+  views: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(40),
+        title: z.string().min(1).max(40),
+        sections: z
+          .array(
+            z.object({
+              name: z.string(),
+              purpose: z.string(),
+              components: z.array(z.string()),
+            }),
+          )
+          .min(1)
+          .max(6),
+      }),
+    )
+    .min(1)
+    .max(6),
+  dataModel: z
+    .array(
+      z.object({
+        entity: z.string(),
+        fields: z.array(z.object({ name: z.string(), type: z.string() })),
+        seedCount: z.number().int().min(0),
+      }),
+    )
+    .max(10),
+  design: z.object({
+    style: z.string(),
+    primaryColor: z.string(),
+    accentColor: z.string(),
+    tone: z.string(),
+  }),
+  outOfScope: z.array(z.string()).max(10),
+});
+
+export const planSchema = z.object({
+  files: z
+    .array(
+      z.object({
+        path: z.enum(['index.html', 'styles.css', 'app.js']),
+        role: z.string(),
+      }),
+    )
+    .min(3),
+  routing: z.enum(['hash', 'single-view']),
+  stateShape: z.record(z.string(), z.unknown()),
+  storeKeys: z.array(z.string()),
+  domContract: z.array(z.object({ id: z.string(), purpose: z.string() })),
+  interactions: z.array(z.string()),
+});
+
+const iteratePlanSchema = z.object({
+  changeSummary: z.string().max(200),
+  affect: z.array(z.enum(['html', 'css', 'js'])).min(1),
+});
+
+const FILE_ORDER: Array<{ file: FileKey; path: 'index.html' | 'styles.css' | 'app.js' }> = [
+  { file: 'html', path: 'index.html' },
+  { file: 'css', path: 'styles.css' },
+  { file: 'js', path: 'app.js' },
+];
+
+export type EmitFn = (event: BuildEvent) => void;
+
+/** 容错 JSON 解析：剥 markdown 围栏、截取首个平衡对象 */
+export function parseJsonLoose(raw: string): unknown {
+  let t = raw.trim();
+  t = t.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+  try {
+    return JSON.parse(t);
+  } catch {
+    /* 继续尝试截取 */
+  }
+  const start = t.indexOf('{');
+  if (start !== -1) {
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let i = start; i < t.length; i++) {
+      const ch = t[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') inStr = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          try {
+            return JSON.parse(t.slice(start, i + 1));
+          } catch {
+            break;
+          }
+        }
+      }
+    }
+  }
+  throw new Error('输出不是合法 JSON');
+}
+
+export function stripCodeFence(raw: string): string {
+  let t = raw.trim();
+  const m = /^```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)\n?```\s*$/.exec(t);
+  if (m && typeof m[1] === 'string') t = m[1].trim();
+  return t;
+}
+
+function isAbort(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { name?: string }).name === 'AbortError';
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    const err = new Error('aborted');
+    err.name = 'AbortError';
+    throw err;
+  }
+}
+
+/** 调一次模型（流式收集），可选把 token 增量转成事件 */
+async function collect(
+  provider: LLMProvider,
+  req: LLMRequest,
+  usage: LLMUsage,
+  hooks?: { onDelta?: (text: string) => void },
+): Promise<string> {
+  let text = '';
+  try {
+    for await (const chunk of provider.stream(req)) {
+      if (chunk.text) {
+        text += chunk.text;
+        hooks?.onDelta?.(chunk.text);
+      }
+      if (chunk.usage) addUsage(usage, chunk.usage);
+    }
+  } catch (err) {
+    if (isAbort(err)) throw err;
+    if (err instanceof EngineError) throw err;
+    throw new EngineError('PROVIDER_UNREACHABLE', err instanceof Error ? err.message : '模型调用失败');
+  }
+  return text;
+}
+
+// ---------------- Spec（Emma） ----------------
+
+export async function generateSpec(
+  provider: LLMProvider,
+  idea: string,
+  emit: EmitFn,
+  signal?: AbortSignal,
+): Promise<{ spec: BuildSpec; usage: LLMUsage }> {
+  const usage = zeroUsage();
+  emit({ type: 'stage_started', stage: 'spec' });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    throwIfAborted(signal);
+    const base = specPrompt(idea);
+    const raw = await collect(
+      provider,
+      { ...base, stage: 'spec', signal, payload: { idea } },
+      usage,
+      attempt === 0 ? { onDelta: (text) => emit({ type: 'delta', stage: 'spec', text }) } : undefined,
+    );
+    try {
+      const spec = specSchema.parse(parseJsonLoose(raw)) as BuildSpec;
+      emit({ type: 'stage_done', stage: 'spec', summary: `${spec.appName} · ${spec.views.length} 个视图` });
+      emit({ type: 'spec_ready', spec });
+      return { spec, usage };
+    } catch (err) {
+      if (attempt === 1) {
+        throw new EngineError('MODEL_OUTPUT_INVALID', `方案格式不合法：${err instanceof Error ? err.message : '解析失败'}`);
+      }
+    }
+  }
+  throw new EngineError('MODEL_OUTPUT_INVALID', '方案格式不合法');
+}
+
+// ---------------- Plan（Bob） ----------------
+
+export async function generatePlan(
+  provider: LLMProvider,
+  idea: string,
+  spec: BuildSpec,
+  emit: EmitFn,
+  signal?: AbortSignal,
+): Promise<{ plan: BuildPlan; usage: LLMUsage }> {
+  const usage = zeroUsage();
+  emit({ type: 'stage_started', stage: 'plan' });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    throwIfAborted(signal);
+    const base = planPrompt(idea, spec);
+    const raw = await collect(
+      provider,
+      { ...base, stage: 'plan', signal, payload: { idea, spec } },
+      usage,
+      attempt === 0 ? { onDelta: (text) => emit({ type: 'delta', stage: 'plan', text }) } : undefined,
+    );
+    try {
+      const parsed = planSchema.parse(parseJsonLoose(raw)) as BuildPlan;
+      // 保证三文件齐全（宽容处理模型少写/重复）
+      const files = FILE_ORDER.map(({ path }) => {
+        const hit = parsed.files.find((f) => f.path === path);
+        return { path, role: hit?.role ?? `负责 ${path}` };
+      });
+      const plan: BuildPlan = { ...parsed, files };
+      emit({ type: 'stage_done', stage: 'plan', summary: '3 个文件 · hash 路由 · appStore 存储' });
+      return { plan, usage };
+    } catch (err) {
+      if (attempt === 1) {
+        throw new EngineError('MODEL_OUTPUT_INVALID', `架构计划格式不合法：${err instanceof Error ? err.message : '解析失败'}`);
+      }
+    }
+  }
+  throw new EngineError('MODEL_OUTPUT_INVALID', '架构计划格式不合法');
+}
+
+// ---------------- Files（Alex） ----------------
+
+async function generateOneFile(
+  provider: LLMProvider,
+  file: FileKey,
+  ctx: { idea: string; spec: BuildSpec; plan: BuildPlan; existingFiles?: Record<string, string>; instruction?: string },
+  emit: EmitFn,
+  usage: LLMUsage,
+  signal?: AbortSignal,
+): Promise<string> {
+  const path = filePathOf(file);
+  emit({ type: 'stage_started', stage: 'code', file: path });
+  const base = filePrompt(file, ctx);
+  const text = await collect(
+    provider,
+    {
+      ...base,
+      stage: file,
+      signal,
+      payload: {
+        idea: ctx.idea,
+        spec: ctx.spec,
+        plan: ctx.plan,
+        existing: ctx.existingFiles?.[path],
+        instruction: ctx.instruction,
+      },
+    },
+    usage,
+    { onDelta: (delta) => emit({ type: 'delta', stage: 'code', file: path, text: delta }) },
+  );
+  const cleaned = stripCodeFence(text).trim();
+  if (!cleaned) throw new EngineError('MODEL_OUTPUT_INVALID', `${path} 生成结果为空`);
+  emit({ type: 'file_done', path, bytes: Buffer.byteLength(cleaned, 'utf8') });
+  return cleaned;
+}
+
+export async function generateFiles(
+  provider: LLMProvider,
+  ctx: { idea: string; spec: BuildSpec; plan: BuildPlan },
+  emit: EmitFn,
+  signal?: AbortSignal,
+): Promise<{ files: Record<string, string>; usage: LLMUsage }> {
+  const usage = zeroUsage();
+  const files: Record<string, string> = {};
+  for (const { file, path } of FILE_ORDER) {
+    throwIfAborted(signal);
+    files[path] = await generateOneFile(provider, file, ctx, emit, usage, signal);
+  }
+  emit({ type: 'stage_done', stage: 'code', summary: '三个文件已生成' });
+  return { files, usage };
+}
+
+// ---------------- Iterate（迭代） ----------------
+
+export async function iterateFiles(
+  provider: LLMProvider,
+  ctx: { idea: string; spec: BuildSpec; plan: BuildPlan; files: Record<string, string>; instruction: string },
+  emit: EmitFn,
+  signal?: AbortSignal,
+): Promise<{ files: Record<string, string>; changeSummary: string; changed: string[]; usage: LLMUsage }> {
+  const usage = zeroUsage();
+  emit({ type: 'stage_started', stage: 'iterate' });
+  const p = iteratePlanPrompt(ctx);
+  const raw = await collect(
+    provider,
+    { ...p, stage: 'iterate', signal, payload: { idea: ctx.idea, files: ctx.files, instruction: ctx.instruction } },
+    usage,
+    { onDelta: (text) => emit({ type: 'delta', stage: 'iterate', text }) },
+  );
+  let affect: FileKey[];
+  let changeSummary: string;
+  try {
+    const parsed = iteratePlanSchema.parse(parseJsonLoose(raw));
+    affect = parsed.affect;
+    changeSummary = parsed.changeSummary || `已更新：${ctx.instruction.slice(0, 60)}`;
+  } catch {
+    affect = ['html', 'css', 'js'];
+    changeSummary = `已更新：${ctx.instruction.slice(0, 60)}`;
+  }
+  emit({ type: 'stage_done', stage: 'iterate', summary: changeSummary });
+
+  const files: Record<string, string> = { ...ctx.files };
+  const changed: string[] = [];
+  for (const { file, path } of FILE_ORDER) {
+    if (!affect.includes(file)) continue;
+    throwIfAborted(signal);
+    files[path] = await generateOneFile(
+      provider,
+      file,
+      {
+        idea: ctx.idea,
+        spec: ctx.spec,
+        plan: ctx.plan,
+        existingFiles: ctx.files,
+        instruction: ctx.instruction,
+      },
+      emit,
+      usage,
+      signal,
+    );
+    changed.push(path);
+  }
+  emit({ type: 'stage_done', stage: 'code', summary: `已更新 ${changed.length} 个文件` });
+  return { files, changeSummary, changed, usage };
+}
+
+// ---------------- Validate + Repair（自动修复 ≤2 轮） ----------------
+
+export async function validateAndRepair(
+  provider: LLMProvider,
+  ctx: { idea: string; spec: BuildSpec; plan: BuildPlan; files: Record<string, string> },
+  emit: EmitFn,
+  signal?: AbortSignal,
+  maxRounds = 2,
+): Promise<{ files: Record<string, string>; rounds: number; usage: LLMUsage }> {
+  const usage = zeroUsage();
+  let files = { ...ctx.files };
+  emit({ type: 'stage_started', stage: 'review' });
+
+  for (let round = 0; round <= maxRounds; round++) {
+    throwIfAborted(signal);
+    const issues: ValidationIssue[] = validateFiles(files);
+    if (issues.length === 0) {
+      emit({
+        type: 'stage_done',
+        stage: 'review',
+        summary: round === 0 ? '校验通过，无需修复' : `第 ${round} 轮修复后校验通过`,
+      });
+      return { files, rounds: round, usage };
+    }
+    if (round === maxRounds) {
+      throw new EngineError(
+        'VALIDATION_FAILED',
+        `自动修复 ${maxRounds} 轮后仍有问题：${issues.slice(0, 3).map((i) => `${i.file} ${i.message}`).join('；')}`,
+      );
+    }
+    emit({ type: 'repair', round: round + 1, issues: issues.map((i) => `${i.file}: ${i.message}`) });
+
+    const byFile = new Map<string, string[]>();
+    for (const issue of issues) {
+      const list = byFile.get(issue.file) ?? [];
+      list.push(issue.message);
+      byFile.set(issue.file, list);
+    }
+    for (const { file, path } of FILE_ORDER) {
+      const fileIssues = byFile.get(path);
+      if (!fileIssues || fileIssues.length === 0) continue;
+      emit({ type: 'stage_started', stage: 'review', file: path });
+      const base = repairPrompt(file, files[path] ?? '', fileIssues);
+      const raw = await collect(
+        provider,
+        {
+          ...base,
+          stage: 'repair',
+          signal,
+          payload: { idea: ctx.idea, spec: ctx.spec, plan: ctx.plan, file: path, content: files[path] ?? '', issues: fileIssues },
+        },
+        usage,
+        { onDelta: (delta) => emit({ type: 'delta', stage: 'code', file: path, text: delta }) },
+      );
+      const cleaned = stripCodeFence(raw).trim();
+      if (cleaned) files[path] = cleaned;
+    }
+    files = { ...files };
+  }
+  return { files, rounds: maxRounds, usage };
+}

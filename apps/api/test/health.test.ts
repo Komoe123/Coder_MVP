@@ -3,12 +3,9 @@ import type { FastifyInstance } from 'fastify';
 import { LOG_REDACT_PATHS, buildApp } from '../src/app.js';
 import { InMemoryVisitorsRepo } from '../src/repos/visitors.js';
 import { InMemoryProjectsRepo } from '../src/repos/projects.js';
+import { makeTestConfig } from './testConfig.js';
 
-const baseConfig = {
-  logLevel: 'silent' as const,
-  sessionSecret: 's'.repeat(32),
-  appBaseUrl: 'http://localhost:8080',
-};
+const baseConfig = makeTestConfig();
 
 async function makeApp(checkDb: () => Promise<boolean>): Promise<FastifyInstance> {
   return buildApp({

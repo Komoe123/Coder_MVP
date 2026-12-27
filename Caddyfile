@@ -19,13 +19,16 @@
 		reverse_proxy api:3000
 	}
 
+	# SSE：API 事件流关闭缓冲，逐条下发
 	handle /api/* {
-		reverse_proxy api:3000
+		reverse_proxy api:3000 {
+			flush_interval -1
+		}
 	}
 
-	# 发布页占位：T8 接入时在此单独设置 CSP sandbox 响应头（不要套用主站安全头）
+	# 发布页：由 API 返回带 CSP sandbox 响应头的内联快照（不透明源，与主站隔离）
 	handle /p/* {
-		respond "published site placeholder (T8)" 404
+		reverse_proxy api:3000
 	}
 
 	# SPA 静态资源 + history fallback

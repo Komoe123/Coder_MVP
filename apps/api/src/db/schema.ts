@@ -1,4 +1,5 @@
 import {
+  boolean,
   index,
   integer,
   jsonb,
@@ -104,6 +105,10 @@ export const generationRuns = pgTable(
     completionTokens: integer('completion_tokens').notNull().default(0),
     durationMs: integer('duration_ms'),
     errorCode: text('error_code'),
+    // 方案 / 架构 / 迭代指令：initial 在 awaiting_confirm 期间靠 spec 恢复；iterate 靠 instruction 重跑
+    spec: jsonb('spec').$type<Record<string, unknown>>(),
+    plan: jsonb('plan').$type<Record<string, unknown>>(),
+    instruction: text('instruction'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
@@ -145,3 +150,32 @@ export const publishedSites = pgTable('published_sites', {
   files: jsonb('files').$type<Record<string, string>>().notNull(),
   publishedAt: timestamp('published_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** Git 推送记录（T12）：不存 Token，只记平台 / 账户 / 仓库全名等元信息 */
+export const gitPushes = pgTable(
+  'git_pushes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    visitorId: uuid('visitor_id')
+      .notNull()
+      .references(() => visitors.id, { onDelete: 'cascade' }),
+    versionNo: integer('version_no').notNull(),
+    platform: text('platform').notNull(),
+    account: text('account').notNull(),
+    repoFullName: text('repo_full_name').notNull(),
+    repoUrl: text('repo_url').notNull(),
+    branch: text('branch').notNull(),
+    commitSha: text('commit_sha'),
+    createdRepo: boolean('created_repo').notNull().default(false),
+    status: text('status').notNull(),
+    errorCode: text('error_code'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('git_pushes_project_created_idx').on(t.projectId, t.createdAt),
+    index('git_pushes_visitor_created_idx').on(t.visitorId, t.createdAt),
+  ],
+);
