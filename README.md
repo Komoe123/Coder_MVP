@@ -146,7 +146,13 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 | `pnpm dev` | 本机并行启动 api(:3000) + web(:5173)（热更新） |
 | `pnpm db:generate` | 改了 `apps/api/src/db/schema.ts` 后生成迁移 SQL 到 `apps/api/drizzle/` |
 | `pnpm db:migrate` | 对 `.env` 里的 `DATABASE_URL` 执行迁移（容器内由 entrypoint 自动执行） |
-| `bash scripts/smoke-t1.sh` | T1 冒烟 |
+| `bash scripts/smoke-t1.sh` | 冒烟：`/healthz`、首页、SPA fallback、404 契约、暴露面 |
+| `bash scripts/backup-db.sh` | 服务器上执行：pg_dump 备份到 `/opt/atoms-backups`（保留 7 天，可 `OFFSITE_TARGET` 异地同步） |
+| `bash scripts/restore-db.sh <备份>` | 默认**演练**（恢复临时库校验后删除）；加 `--production --yes` 才覆盖生产库 |
+| `bash scripts/healthcheck.sh` | 探活 `/healthz`，失败写日志并可 POST 告警 Webhook |
+| `bash scripts/install-ops.sh` | 服务器 root 执行：写入 cron（每日 03:30 备份 + 每 5 分钟探活） |
+
+> 完整部署、升级回滚、备份恢复、HTTPS 启用与故障排查见 **`docs/deploy.md`**。
 
 ## 环境变量
 

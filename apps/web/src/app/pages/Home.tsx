@@ -34,6 +34,12 @@ function HealthCard({ health }: { health: HealthState }) {
   );
 }
 
+const EXAMPLES = [
+  '帮我做一个社区咖啡店官网，有菜单和预约表单',
+  '做一个个人记账本：按月统计支出，支持分类筛选和删除',
+  '做一个极简番茄钟：专注 25 分钟、休息 5 分钟，记录今天完成的次数',
+];
+
 export default function Home() {
   const navigate = useNavigate();
   const [health, setHealth] = useState<HealthState>({ status: 'loading' });
@@ -111,6 +117,19 @@ export default function Home() {
             placeholder="例如：帮我做一个社区咖啡店官网，有菜单和预约表单"
             className="w-full resize-none rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-800 outline-none transition focus:border-slate-400 focus:bg-white placeholder:text-slate-400"
           />
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-slate-400">没灵感？试试：</span>
+            {EXAMPLES.map((ex) => (
+              <button
+                key={ex}
+                type="button"
+                onClick={() => setIdea(ex)}
+                className="max-w-full truncate rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-600 transition hover:border-slate-300 hover:bg-white"
+              >
+                {ex.length > 22 ? `${ex.slice(0, 22)}…` : ex}
+              </button>
+            ))}
+          </div>
           {error ? <p className="mt-2 text-xs text-red-600">{error}</p> : null}
           <div className="mt-3 flex items-center justify-between">
             <span className="text-xs text-slate-400">
