@@ -1,150 +1,106 @@
-# T1 交付清单 · 工程骨架 + 一键本地环境
+# T1 交付清单 · 工程骨架 + 一键本地环境（已落地）
 
-> 对应方案：`docs/atoms-mvp-plan.md` v0.4 → §12 M0 → **T1**
-> 状态：清单待确认，尚未创建这些文件。预计 0.5–1 个开发日 `[估算]`。
-
-**这一层的目的**：不是做功能，而是搭一个「任何一台装了 Docker 的机器上，一条 `docker compose up` 能起来、能探活、能优雅停」的最小可运行底子。T2–T11 全部长在它上面，所以 T1 的文件尽量少、边界尽量稳。
-
----
-
-## 1. 交付物清单
-
-### A. 仓库根（Monorepo 骨架）
-
-- [ ] `pnpm-workspace.yaml` —— 声明 `apps/*`、`packages/*` 两个 workspace
-- [ ] `package.json`（根）—— 只放脚本与共享开发依赖，脚本：`dev` / `build` / `lint` / `typecheck` / `test` / `db:generate` / `db:migrate`
-- [ ] `tsconfig.base.json` —— 共享编译选项，`apps/*` 与 `packages/*` 各自 `extends`
-- [ ] `.gitignore`（忽略 `.env`、`node_modules`、`dist`、`data/`）、`.editorconfig`、`.dockerignore`
-- [ ] `.env.example` —— 全量环境变量说明（见 §1.G），**不含任何真实值**
-- [ ] `README.md` —— 三步启动 + 验收命令 + 常见问题
-
-### B. `apps/web`（React SPA 骨架，只到占位页）
-
-- [ ] Vite + React 18 + TypeScript + Tailwind CSS + react-router 脚手架
-- [ ] 5 个占位页面路由（只有标题与骨架，不含业务）：`/`、`/projects`、`/projects/:id`、`/settings`、`/p/:slug`
-- [ ] `src/lib/api.ts` —— 极薄 `fetch` 封装（统一解析 `{ code, message }` 错误），T1 只调用 `/healthz`
-- [ ] 首页调用 `/healthz`：显示「服务正常 / 服务不可用（原因）」，用来肉眼确认前后端联通
-- [ ] **不做**：工作台 UI、对话、预览 iframe、代码查看、任何业务状态管理（T6 再做）
-
-### C. `apps/api`（Fastify 骨架，只到探活与配置）
-
-- [ ] `src/server.ts` —— 读配置 → 建 app → 监听端口；`SIGTERM` / `SIGINT` 优雅关闭（停止接新请求、关 DB 连接池）
-- [ ] `src/app.ts` —— `buildApp()` 工厂（便于测试注入依赖），注册 pino 日志、安全响应头、全局错误处理（统一 `{ code, message }`，不外泄堆栈）
-- [ ] `src/lib/config.ts` —— 用 zod 校验环境变量，**启动即校验、缺必填直接退出并打印缺哪一项**（fail-fast）
-- [ ] `src/routes/health.ts` —— `GET /healthz`：执行 `SELECT 1` 检查 DB，返回：
-  ```json
-  { "ok": true, "version": "0.1.0", "uptimeMs": 12345, "checks": { "db": "up" }, "ts": "2026-12-27T10:00:00.000Z" }
-  ```
-  DB 不通时返回 HTTP 503 + `{ "ok": false, "checks": { "db": "down" } }`
-- [ ] **pino redact 配置先行**：屏蔽 `req.headers.authorization`、`req.headers.cookie`、`req.headers["x-byok-key"]`（字段本身 T10 才用，日志规则 T1 就位）
-- [ ] **不做**：业务接口（T2）、模型调用（T3）、SSE（T4）、配额（T9）
-
-### D. 数据与迁移脚手架
-
-- [ ] `src/db/client.ts` —— `pg` 连接池 + Drizzle 实例（池大小、连接超时可配）
-- [ ] `src/db/schema.ts` —— T1 为空骨架（或仅一个 `t1_bootstrap` 占位表用于验证迁移链路，T2 删掉换真表）
-- [ ] `drizzle.config.ts` + `src/db/migrations/`（首条初始迁移）+ `src/db/migrate.ts`（可重复执行、幂等的迁移入口）
-- [ ] 容器入口 `docker-entrypoint.sh`：**先跑迁移，再起服务**（迁移失败直接退出，不带病启动）
-
-### E. 容器与编排
-
-- [ ] `apps/api/Dockerfile` —— 多阶段构建（deps → build → runtime）；运行阶段只带 `dist` 与生产依赖；**非 root 用户**运行；基础镜像用固定小版本标签（如 `node:22-alpine`，以实际拉取为准），不用 `latest`
-- [ ] `caddy` 镜像（`Caddyfile` + 多阶段构建 `apps/web` 后把 `dist` 打进 `/srv/web`）—— 一个镜像同时负责 TLS、反代和静态托管
-- [ ] `Caddyfile`：
-  - 站点地址取自 `APP_DOMAIN` / `APP_BASE_URL`；本地走 `tls internal`（自签），生产自动 Let's Encrypt
-  - 路由：`/api/*` → `api:3000`；`/healthz` → `api:3000/healthz`；`/p/*` 预留给 T8（先 404 或透传）；其余 → SPA 静态文件（history fallback 到 `index.html`）
-  - 基础安全响应头：`X-Content-Type-Options`、`Referrer-Policy`、`X-Frame-Options`（主站页面 `DENY`，发布页单独策略留给 T8）
-- [ ] `docker-compose.yml`：
-  - `caddy`：仅它对外暴露端口（用环境变量 `HTTP_PORT` / `HTTPS_PORT` 可覆盖，默认 80/443，另加本地备用 8080）；挂 `caddy_data`、`caddy_config` 卷持久化证书
-  - `api`：`env_file: .env`，`depends_on: postgres: condition: service_healthy`，`healthcheck` 打 `/healthz`，**不映射宿主机端口**
-  - `postgres`：`postgres:16-alpine`，固定卷 `pgdata`，`healthcheck` 用 `pg_isready`，**不映射宿主机端口**（本地调试用 `docker compose exec postgres psql`）
-  - 单一内部网络；日志用 json-file 限制大小（如 `max-size: 10m, max-file: 3`），防止日志打满磁盘
-- [ ] `scripts/smoke-t1.sh` —— 一键验收脚本：`curl -k` 打首页与 `/healthz`，检查端口暴露面，退出码 0/1
-
-### F. 文档
-
-- [ ] `README.md` 里的「本地验收」章节（照 §2 写）+ 常见问题（端口占用、自签证书告警、首次构建慢）
+> 对应方案：`docs/atoms-mvp-plan.md` v0.5 → §12 M0 → **T1**
+> 状态：**代码已交付并本地验证**，已提交 Git（`7fde37c`）；Docker 相关（compose / Caddyfile / Dockerfile）因本机无 Docker，需你在有 Docker 的机器上跑一遍 §3 验收。
+> 本地按你要求**先用纯 HTTP**（`http://localhost:8080`），HTTPS 留到 T11 上线时开。
 
 ---
 
-## 2. 验收步骤（照着跑，全过才算 T1 完成）
+## 1. 交付物清单（全部已就位）
 
-前置：本机有 Docker 与 Compose v2；80 / 443 / 8080 空闲（被占就在 `.env` 改 `HTTP_PORT` / `HTTPS_PORT`）。
+### A. 仓库根
+- [x] `pnpm-workspace.yaml` —— workspace（`apps/*`、`packages/*`）+ `allowBuilds: esbuild`（pnpm 12 要求显式放行 esbuild 安装脚本）
+- [x] `package.json` —— 脚本：`dev` / `build` / `typecheck` / `test` / `db:generate` / `db:migrate`；`packageManager: pnpm@12.31.0`
+- [x] `tsconfig.base.json`、`.gitignore`（忽略 `.env`、`.workbuddy/`、`dist`、`node_modules`）、`.editorconfig`、`.gitattributes`（`*.sh` 强制 LF，防 Windows 破坏 entrypoint）、`.dockerignore`
+- [x] `.env.example` —— 全量变量；T1 必填只 4 个值；已预留 `GIT_ALLOWED_HOSTS`（T12）与 `BYOK_ALLOWED_HOSTS`（T10）占位
+- [x] `README.md` —— 快速开始、验收表（12 项）、混合开发、FAQ、T12 预告
+
+### B. `apps/web`（React 19 + Vite 8 + TS + Tailwind 4）
+- [x] 5 个占位路由：`/`、`/projects`、`/projects/:id`、`/settings`、`/p/:slug` + 404
+- [x] 首页调用 `/healthz` 显示服务状态（服务正常 / 数据库未连接 / 服务不可用）
+- [x] `src/lib/api.ts` 探活封装；`vite.config.ts` 已配 `/api`、`/healthz` 代理到 `:3000`
+- [x] `apps/web/Dockerfile` —— 多阶段构建，把 `dist` 打进 `caddy:2-alpine` 的 `/srv/web`
+
+### C. `apps/api`（Fastify 5 + TS + Drizzle + zod 4）
+- [x] `src/app.ts` —— `buildApp()` 工厂、统一错误处理（`{ code, message }`，500 不外泄堆栈）、404 JSON、`x-request-id` 响应头、**pino redact**（authorization / cookie / `x-byok-key` 先行）
+- [x] `src/server.ts` —— dotenv 读仓库根 `.env` → 配置校验（fail-fast，缺项直接退出且**不回显变量值**）→ 建 DB → 监听 → SIGTERM/SIGINT 优雅关闭（10s 强退兜底）
+- [x] `src/lib/config.ts` —— zod 校验，未知变量（T3/T9/T10 占位）忽略
+- [x] `src/routes/health.ts` —— `GET /healthz`：DB 正常 `200 {ok:true,checks:{db:"up"}}`；异常 `503 {ok:false,checks:{db:"down"}}`
+- [x] `apps/api/Dockerfile` —— 多阶段；运行阶段**非 root（node 用户）**；**预装 `git`**（T12 源码推送用，T1 不调用）
+- [x] `docker-entrypoint.sh` —— 先 `node dist/db/migrate.js`，失败即退出；成功再起 `server.js`
+
+### D. 数据与迁移
+- [x] `src/db/client.ts`（pg Pool + Drizzle，`check()` 吞异常返回 boolean）、`schema.ts`（占位表 `t1_bootstrap`，T2 换真表）、`migrate.ts`（幂等、可 CLI 执行）
+- [x] `drizzle.config.ts` + 首条迁移 `drizzle/0000_next_riptide.sql`（含 meta）
+
+### E. 容器与编排（本地纯 HTTP）
+- [x] `Caddyfile` —— `:8080` 纯 HTTP（`auto_https off`）；`/healthz`、`/api/*` 反代 `api:3000`；`/p/*` 占位 404；其余静态 + SPA fallback；`nosniff` / `Referrer-Policy`
+- [x] `docker-compose.yml` —— 三服务：`caddy`（**唯一对外映射 8080**）、`api`（不映射端口，`env_file` + 自动把 `DATABASE_URL` 主机改写为 `postgres`，healthcheck 打 `/healthz`）、`postgres:16-alpine`（只绑定 `127.0.0.1:5432` 供本机调试；`pg_isready` 健康检查；卷 `pgdata`）；日志 `json-file` 限 10MB×3；`restart: unless-stopped`
+- [x] `scripts/smoke-t1.sh` —— 一键冒烟：`/healthz`、首页、SPA fallback、未知 API 404 JSON、端口暴露面（有 docker 时）
+
+### F. 共享契约 & 测试
+- [x] `packages/shared` —— `APP_VERSION`、`ERROR_CODES`（含 T12 的 `GIT_*` 错误码）、`API_PATHS`、`HealthResponse`
+- [x] `apps/api/test/` —— 13 个单测全绿：配置校验 7（缺项 / 过短 / 协议错 / 端口越界 / 忽略多余变量 / 不回显值…）+ 探活与错误处理 6（up / down / 抛异常 / 404 / x-request-id / redact 路径）
+
+---
+
+## 2. 本机已实测（不依赖 Docker 的部分）
+
+| 项 | 结果 |
+|---|---|
+| `pnpm build`（shared → api → web） | ✅ 通过；web 产物 `index.html` + 1 JS(265KB) + 1 CSS(13.9KB) |
+| `pnpm typecheck` | ✅ 三个包全过 |
+| `pnpm test` | ✅ 13/13 通过（vitest 5） |
+| API 运行（无数据库） | ✅ `/healthz` → `503 {"ok":false,"checks":{"db":"down"}}`；未知 API → `404 {"code":"NOT_FOUND","message":"资源不存在"}` |
+| 配置 fail-fast | ✅ `SESSION_SECRET=short node dist/server.js` 立即退出码 1，打印缺项说明、不回显值 |
+| 前端产物 | ✅ `vite preview`：`/` 200 含 `#root`、`/projects` fallback 200、JS 资源 200 |
+| `db:generate` | ✅ 生成 `0000_next_riptide.sql`（1 表 3 列） |
+| Git | ✅ `main` 分支已提交 `7fde37c`（49 文件）；`.env` 未被跟踪 |
+
+**未能在本机验证、需要你有 Docker 的机器上跑一遍的**：`docker compose up -d --build` 实际拉起、三服务 healthy、迁移自动执行、`/healthz` 返回 200 且 `db:up`、非 root `id`、SIGTERM 优雅关闭日志、`smoke-t1.sh` 全绿（见 §3）。
+
+---
+
+## 3. 你在本机要跑的验收（有 Docker 的机器）
 
 ```bash
 cp .env.example .env
-# 必填 3 个：POSTGRES_PASSWORD（强随机）、SESSION_SECRET（openssl rand -hex 32）、APP_DOMAIN=localhost
+# 改 4 个值：POSTGRES_PASSWORD（openssl rand -hex 16）、DATABASE_URL 同步改密码、
+#            SESSION_SECRET（openssl rand -hex 32）、APP_BASE_URL=http://localhost:8080
 docker compose up -d --build
-docker compose ps
-curl -k https://localhost/healthz
+docker compose ps                      # 期望：caddy / api / postgres 均 running (healthy)
+curl http://localhost:8080/healthz     # 期望：200 {"ok":true,...,"checks":{"db":"up"}}
+bash scripts/smoke-t1.sh               # 期望：全部 PASS，退出码 0
 ```
 
 | # | 检查项 | 通过标准 |
 |---|---|---|
-| 1 | 三个服务都起来且 healthy | `docker compose ps` 中 `caddy` / `api` / `postgres` 状态均为 `running (healthy)` |
-| 2 | `/healthz` 正常 | 返回 `200`，JSON 含 `"ok":true` 与 `"checks":{"db":"up"}` |
-| 3 | 首页可访问且联通后端 | 浏览器打开 `https://localhost`（自签证书告警点继续）显示「服务正常」；`http://localhost:8080` 同样可达 |
-| 4 | 迁移自动执行且幂等 | 容器首次启动日志里能看到迁移执行；`docker compose restart api` 后不报错、不重复建表 |
-| 5 | 暴露面最小 | `docker compose ps` 只有 `caddy` 映射端口；`api` / `postgres` 无宿主机端口；`ss -ltn` 看不到 3000 / 5432 |
-| 6 | 非 root 运行 | `docker compose exec api id` 的 uid 不是 0 |
-| 7 | 重启数据不丢 | `docker compose down && docker compose up -d` 后 `/healthz` 仍正常，`pgdata` 卷仍在 |
-| 8 | 优雅停止 | `docker compose stop api` 后日志无未捕获异常 / 堆栈 |
-| 9 | 配置 fail-fast | 故意删掉 `SESSION_SECRET` 再 `docker compose up api`，进程立即退出并明确打印缺少 `SESSION_SECRET` |
-| 10 | 本地热更开发可用 | `docker compose up -d postgres` 后本机 `pnpm install && pnpm dev`，web(5173) 改一行即时生效、api 保存后自动重启 |
-| 11 | 一键脚本 | `bash scripts/smoke-t1.sh` 退出码 0 |
-| 12 | 无密钥入库 | `git status` 看不到 `.env`；仓库里搜不到任何真实密码 / Key |
+| 1 | 三服务 healthy | `docker compose ps` 三个都 `running (healthy)` |
+| 2 | `/healthz` | `200` 且 `ok:true`、`checks.db:"up"` |
+| 3 | 首页 | 打开 `http://localhost:8080` 显示「服务正常」 |
+| 4 | 迁移自动且幂等 | 首次日志有 `[entrypoint] applying database migrations...`；`docker compose restart api` 不报错 |
+| 5 | 暴露面 | 只有 `caddy` 映射 8080；`api` 无宿主机端口；`postgres` 仅 `127.0.0.1:5432` |
+| 6 | 非 root | `docker compose exec api id` → uid 非 0（node） |
+| 7 | 重启数据不丢 | `docker compose down && docker compose up -d` 后 `/healthz` 仍正常 |
+| 8 | 优雅停止 | `docker compose stop api` 日志出现「收到退出信号 → 已优雅关闭」 |
+| 9 | 配置 fail-fast | 删掉 `.env` 的 `SESSION_SECRET` 后 `docker compose up api` → 立即退出并指明缺该项 |
+| 10 | 混合开发 | `docker compose up -d postgres` + `pnpm install && pnpm dev` → 前端 5173 热更、API 3000 自动重启 |
+| 11 | 一键冒烟 | `bash scripts/smoke-t1.sh` 退出码 0 |
+| 12 | 无密钥入库 | `git ls-files | grep -E '^\.env$'` 无输出；仓库无真实密码 / Key |
 
 ---
 
-## 3. 你这边要准备 / 要管的东西
+## 4. 你这边要准备 / 要管的东西（与上一版一致，按纯 HTTP 更新）
 
-### 3.1 开工前只需要 3 样（其余是后面任务才用）
+- **T1 只需要**：本地 Docker（含 Compose v2）+ `8080` 端口空闲；`.env` 里 4 个值；包管理器默认 pnpm（已装 12.31）。
+- **后续任务才要**：模型服务商 + 平台 Key + `PLATFORM_DAILY_BUILD_CAP`（T3/T9）；`BYOK_ALLOWED_HOSTS`（T10）；`GIT_ALLOWED_HOSTS` 白名单与测试 PAT（T12）；`TRIAL_ACCESS_CODE`（T9）；云服务器 + 域名 + 备案（T11，届时再切 HTTPS）。
+- **长期要管**（T11 交付脚本与文档）：系统 / 镜像月度更新；发版与按 git sha 回滚；`.env` 与密钥保管（轮换 `SESSION_SECRET` 会让所有访客 Cookie 失效）；每日备份 + 每月恢复演练；`/healthz` 外部探活告警；磁盘水位；模型账单与预算；访问码发放与滥用处置。
 
-| 项 | 说明 | 什么时候要 |
-|---|---|---|
-| 本地 Docker 环境 | Docker Desktop 或 Docker Engine + Compose v2，能起 Linux 容器 | **T1** |
-| 3 个 `.env` 值 | `POSTGRES_PASSWORD`（强随机）、`SESSION_SECRET`（`openssl rand -hex 32`）、`APP_DOMAIN`（本地 `localhost`） | **T1** |
-| 两个小选择（见 §5） | 包管理器、本地默认入口 | **T1** |
-| 模型服务商 + 平台 Key + 默认模型 + `PLATFORM_DAILY_BUILD_CAP` | 平台额度模式用 | T3 / T9 |
-| `BYOK_ALLOWED_HOSTS` 白名单 | 给客户选的自带 Key 服务商（1–3 家） | T10 |
-| `TRIAL_ACCESS_CODE` | 试用访问码（建议开启） | T9 |
-| 云服务器 + 域名（+ 国内地域 ICP 备案） | 2C4G / 40–60GB / Ubuntu 22.04+；安全组只开 22（限来源 IP）/ 80 / 443；域名 A 记录指向服务器 | T11（可提前准备） |
+## 5. T1 明确不做（保持边界）
 
-### 3.2 上线后长期要管的事（T1 起有雏形，T11 会交付脚本与 `docs/deploy.md`）
+业务表与业务接口（T2）、模型调用与 prompt（T3）、SSE 与调度（T4）、校验修复（T5）、工作台 UI（T6）、版本迭代（T7）、发布导出（T8）、配额 / 限流 / 访问码（T9）、BYOK（T10）、部署上线与备份监控（T11）、**提交到 Git 接口与 UI（T12，仅预装 git 与预留白名单变量）**；不做 HTTPS、CI/CD、K8s、Redis。
 
-| 事项 | 频率 | 怎么做 | 不做会怎样 |
-|---|---|---|---|
-| 系统与 Docker 安全更新 | 每月 | 维护窗口内 `apt upgrade` + 重启 | 漏洞暴露 |
-| 发版与回滚 | 每次发版 | `git pull && docker compose up -d --build`；镜像打 `atoms-api:<git-sha>`，回滚切回上一 tag | 错误版本无法快速回退 |
-| `.env` 与密钥保管 | 变更时 | 权限 600、不入 Git；**轮换 `SESSION_SECRET` 会让所有访客 Cookie 失效（旧项目全部看不到）**，慎换 | 泄露 = 数据与额度风险 |
-| 每日备份 + 恢复演练 | 日 / 月 | T11 脚本：每日 `pg_dump` 压缩上传异地，保留 7 天 + 每周 1 份留 4 周；每月抽一次恢复演练 | 数据丢失无退路 |
-| `/healthz` 探活与告警 | 持续 | 云监控或第三方，连续 2 次失败通知你 | 宕机没人知道 |
-| 磁盘水位 | 持续 | 监控 > 80% 告警 | 写满导致数据库停 |
-| 模型账单与预算 | 每月 | 服务商控制台预算告警 + `generation_runs` 日对账 | 费用失控 |
-| 访问码发放 / 更换、滥用处置 | 按需 | 改 `.env` → `docker compose up -d api` | 被刷额度 |
+## 6. 关于「源码提交到 Git」的两层含义
 
----
-
-## 4. T1 明确不做（防止范围膨胀）
-
-- 不做任何业务表与业务接口（T2）、模型调用与 prompt（T3）、SSE 与调度器（T4）、校验修复（T5）、工作台 UI（T6）、版本迭代（T7）、发布导出（T8）、配额限流访问码（T9）、BYOK（T10）。
-- 备份脚本、监控接入、`docs/deploy.md` 属 T11；T1 只交付 `/healthz` 端点与合理的日志格式，方便 T11 直接接。
-- 不做 CI/CD、K8s、Redis、多环境（staging）、监控大盘 —— 单机单环境，靠镜像 tag 回滚。
-
----
-
-## 5. T1 特有的注意点
-
-- **端口占用**：本地 80 / 443 常被占用，compose 里所有端口都用 `${HTTP_PORT:-80}` 形式可覆盖；被占就 `.env` 改成 `8080` / `8443`。
-- **自签证书**：本地 `tls internal` 浏览器首次会告警，验收统一用 `curl -k`；想消除告警可在本机信任 Caddy 根证书（README 给命令）。
-- **首次构建慢**：`docker compose up --build` 首次要拉镜像 + 装依赖，可能几分钟 `[估算]`；之后增量很快。
-- **ARM 服务器**：`node:22-alpine` / `postgres:16-alpine` / `caddy:2-alpine` 一般都有 arm64 版本（以实际拉取为准），Dockerfile 不要写死 `--platform`。
-- **不可变标签**：基础镜像固定小版本标签不用 `latest`；应用镜像用 git sha 打 tag。
-
----
-
-## 6. 确认即可开工的 3 个小选择
-
-1. **包管理器**：pnpm（默认）/ npm？
-2. **本地默认入口**：`https://localhost` 自签 + 备用 `http://localhost:8080`（默认）/ 只走 `http://localhost:8080`？
-3. **服务器 / 域名**：现在手上有吗？有的话把域名告诉我，我把它写进 `.env.example` 的生产示例；没有就先按 `localhost` 跑，T11 前再填。
+1. **我们自己的代码**：已在仓库根执行 `git init -b main` 并提交 `7fde37c`（49 文件，`.env` 已忽略）。远程仓库地址你定，`git remote add origin <url> && git push -u origin main` 即可。
+2. **生成的应用源码**：已写进方案 v0.5（§5.5 / §9.6 / M0-T12）—— 工作台「提交到 Git」按钮 → 把当前版本 `index.html` / `styles.css` / `app.js` / `README.md` 以一次 commit 推到用户指定的仓库（HTTPS + PAT，`GIT_ALLOWED_HOSTS` 白名单，token 只存浏览器、不落库不写日志，commit message 取 changelog）。T1 只预装了 `git` 与白名单变量；接口、表、弹窗在 T12 实现。若你想改为 OAuth 一键授权 + 自动建仓，直接说。
