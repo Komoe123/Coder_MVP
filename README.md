@@ -1,50 +1,57 @@
 # Atoms MVP
 
 > 参考 [atoms.dev](https://atoms.dev/) 的 AI 应用构建器 · MVP。
-> 当前进度：**T1–T12 已全部实现并部署到云服务器**（`http://<服务器IP>`，纯 HTTP 暂未启用 HTTPS）。
-> **v0.7 模型策略**：不设平台额度、平台不持有任何模型 Key；用户必须填写自己的大模型 API Key（OpenAI 兼容服务商），可在设置页配置**多份 Key / 模型**并在工作台随时切换；Key 只存浏览器本机，随单次请求经服务端内存转发，不落库、不写日志。
-> 方案文档见 `docs/atoms-mvp-plan.md`（v0.7），T1 清单见 `docs/T1-checklist.md`，**完整技术文档见 `docs/technical-doc.md`**，部署运维见 `docs/deploy.md`。
+> 当前进度：**T1–T18 已全部实现并部署到云服务器**（`http://<服务器IP>`，纯 HTTP 暂未启用 HTTPS）。
+> **v0.8 模型策略不变**：不设平台额度、平台不持有任何模型 Key；用户必须填写自己的大模型 API Key（OpenAI 兼容服务商），可在设置页配置**多份 Key / 模型**并在工作台随时切换；Key 只存浏览器本机，随单次请求经服务端内存转发，不落库、不写日志。
+> **v0.8 生成物升级（ADR-007）**：从三文件纯静态升级为**七文件全栈应用**（前台 + 独立后台 CMS + Node/Express `server.js` + Postgres `db/schema.sql`）；每个项目拉起**独立 Docker 容器 + 独立宿主端口（18100+）+ 独立 Postgres schema**，预览即真实运行，后台 CMS 有独立登录。
+> 方案文档见 `docs/atoms-mvp-plan.md`，沙箱架构见 `docs/adr-007-app-sandbox.md`，**完整技术文档见 `docs/technical-doc.md`**，部署运维见 `docs/deploy.md`。
 
 ---
 
 ## 这是什么
 
-一个「说一句话就生成可发布 Web 应用」的平台骨架：
+一个「说一句话就生成可发布 Web 应用（含前后端 + 后台 CMS）」的平台骨架：
 
 - 前端：`apps/web` —— React 19 + Vite + TypeScript + Tailwind CSS
 - 后端：`apps/api` —— Fastify + TypeScript + Drizzle ORM + PostgreSQL 16
 - 入口：`caddy` 容器 —— 纯 HTTP 反向代理（`/api/*`、`/healthz` → api）+ 托管前端静态文件
-- 共享契约：`packages/shared` —— 错误码、API 路径、健康检查响应类型
+- 共享契约：`packages/shared` —— 错误码、`APP_FILES`、API 路径、DTO、事件类型
+- 生成物运行时：`apps/app-runtime` —— `atoms-app-runtime:latest`（node:20-alpine + express@4 + pg@8 全局包）
 
-功能闭环：**想法 → 方案卡确认（Emma）→ 架构计划（Bob）→ 三文件流式编码（Alex）→ 自动校验修复 → 沙箱预览 / 对话迭代 / 版本回滚 → 发布 `/p/{slug}` / 导出 ZIP / 提交到 Git（内置 `git_mcp`）**。模型调用一律使用用户自带 API Key（BYOK，必填，可配置多份并切换）。
+功能闭环：**想法 → 方案卡确认（Emma）→ 架构计划（Bob）→ 七文件流式编码（Alex）→ 静态校验修复 → 真实启动沙箱探活（失败带日志回修）→ 独立端口沙箱预览 / 后台 CMS 登录 / 对话迭代 / 版本回滚 → 发布 `/p/{slug}`（302 到沙箱独立端口） / 导出 ZIP / 提交到 Git（内置 `git_mcp`）**。模型调用一律使用用户自带 API Key（BYOK，必填，可配置多份并切换）。
 
 ## 目录结构
 
 ```
 .
 ├─ apps/
-│  ├─ web/                 # React SPA（5 个占位路由）
+│  ├─ web/                 # React SPA（5 个页面）
 │  │  ├─ Dockerfile        # 多阶段：构建 web → caddy 镜像
 │  │  └─ src/
 │  │     ├─ app/pages/     # Home / Projects / Workspace / Settings / Published
-│  │     └─ lib/api.ts     # 探活封装
+│  │     └─ lib/           # api.ts / settings.ts / preview.ts
+│  ├─ app-runtime/         # 生成物运行时镜像（atoms-app-runtime:latest）
+│  │  └─ Dockerfile        # node:20-alpine + express@4 + pg@8，USER 1000:1000
 │  └─ api/                 # Fastify API
-│     ├─ Dockerfile        # 多阶段：构建 api → 运行镜像（非 root，预装 git 供 T12 用）
+│     ├─ Dockerfile        # 多阶段：构建 api → 运行镜像（非 root，预装 git）
 │     ├─ docker-entrypoint.sh  # 先跑迁移，再起服务
 │     ├─ drizzle.config.ts
-│     ├─ drizzle/          # 迁移 SQL（版本化入库）
+│     ├─ drizzle/          # 迁移 SQL（版本化入库，共 6 条）
 │     ├─ src/
 │     │  ├─ app.ts         # buildApp 工厂、错误处理、日志脱敏配置
-│     │  ├─ server.ts      # 入口：配置校验 → 建 DB → 监听 → 优雅关闭
-│     │  ├─ lib/config.ts  # zod 环境变量校验（fail-fast，不回显变量值）
-│     │  ├─ routes/health.ts
+│     │  ├─ server.ts      # 入口：配置校验 → 建 DB → 恢复 → 沙箱自检 → 监听
+│     │  ├─ lib/           # config / sandbox / dockerClient / secretBox / modelResolver …
+│     │  ├─ routes/        # health / session / projects / runs / versions / publish / settings / git / sandbox
+│     │  ├─ engine/        # spec/plan/七文件/iterate/validators（含 MockProvider）
+│     │  ├─ jobs/runService.ts  # 调度、状态机、SSE 广播、沙箱启动回修
+│     │  ├─ mcp/git/       # 内置 git_mcp
 │     │  └─ db/            # client.ts / schema.ts / migrate.ts
-│     └─ test/             # vitest 单测
-├─ packages/shared/        # 前后端共用类型与常量
-├─ scripts/smoke-t1.sh     # 一键冒烟
-├─ docker-compose.yml      # caddy / api / postgres
+│     └─ test/             # vitest 单测（54 个）
+├─ packages/shared/        # 前后端共用类型与常量（APP_FILES / SandboxInfo / BuildEvent）
+├─ scripts/                # smoke-t1 / backup-db / restore-db / healthcheck / install-ops
+├─ docker-compose.yml      # caddy / api（挂 docker.sock）/ postgres
 ├─ Caddyfile               # 反向代理与安全响应头
-└─ .env.example            # 环境变量示例（复制为 .env）
+└─ .env.example            # 环境变量示例（复制为 .env，含 SANDBOX_* 段）
 ```
 
 ---
@@ -142,7 +149,7 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 |---|---|
 | `pnpm build` | 依次构建 shared → api → web |
 | `pnpm typecheck` | 全仓 TypeScript 类型检查 |
-| `pnpm test` | 运行全部单测（api 目前 44 个：配置 13 + Base URL/SSRF 7 + 引擎/发布/Git 6 + 探活与错误处理 6 + 会话与项目 12） |
+| `pnpm test` | 运行全部单测（api 目前 54 个：配置 13 + Base URL/SSRF 7 + 引擎/发布/Git 6 + 探活与错误处理 6 + 会话与项目 12 + 沙箱编排 14） |
 | `pnpm dev` | 本机并行启动 api(:3000) + web(:5173)（热更新） |
 | `pnpm db:generate` | 改了 `apps/api/src/db/schema.ts` 后生成迁移 SQL 到 `apps/api/drizzle/` |
 | `pnpm db:migrate` | 对 `.env` 里的 `DATABASE_URL` 执行迁移（容器内由 entrypoint 自动执行） |
@@ -162,6 +169,7 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 2. **模型接入（v0.7 / 后续修订）**：只有 `BYOK_ALLOWED_HOSTS`（允许用户**在设置页手填 Base URL** 的域名白名单，逗号分隔，启动必填、至少一个；支持 `*.example.com` 与 `*`；另兼作 SSRF 防线：仅 https、禁内网/环回/元数据 IP、禁重定向）。**没有 `PLATFORM_*` 平台模型变量、没有每日次数 / 全局熔断变量** —— 平台不承担模型费用。
 3. **Git 集成**：`GIT_ALLOWED_HOSTS`（默认 `github.com`）、`GIT_REPO_PREFIX`、`GIT_DEFAULT_VISIBILITY`、`GIT_COMMIT_AUTHOR`
 4. **并发 / 限流 / 准入**：`MAX_CONCURRENT_RUNS`、`IP_HOURLY_RATE_LIMIT`、`TRIAL_ACCESS_CODE`（可选）
+5. **每应用沙箱（ADR-007）**：`SANDBOX_ENABLED`、`DOCKER_SOCKET_PATH`、`SANDBOX_IMAGE`、`SANDBOX_PORT_BASE`（默认 18100，**云安全组需放行 18100–20000**）、`SANDBOX_MAX_APPS`、`SANDBOX_IDLE_MINUTES`、`SANDBOX_MEMORY_MB`、`SANDBOX_CPUS`、`SANDBOX_NETWORK`（`atoms-apps`，**须普通 bridge，`SANDBOX_NETWORK_INTERNAL=false`**）、`SANDBOX_HOST_PATH`（`/opt/atoms-sandbox`，属主 1000:1000）、`SANDBOX_DB_HOST`（`postgres`）、`DOCKER_SOCKET_GID`（`987`）
 
 约定：`.env` 绝不入库；轮换 `SESSION_SECRET` 会使所有访客 Cookie 失效（上线后慎换）。旧版本 `.env` 里残留的 `PLATFORM_*` / `PLATFORM_DAILY_BUILD_CAP` / `VISITOR_DAILY_*` 会被忽略，建议删掉。
 
@@ -190,12 +198,14 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 | `GET /api/projects/:id/runs/latest` | 项目最新 run |
 | `POST /api/projects/:id/iterate` | 对话迭代（同样必带 `X-Byok-*` 头） |
 | `GET /api/projects/:id/versions` · `versions/current` · `POST /api/projects/:id/rollback` | 版本列表 / 当前版本 / 回滚 |
-| `POST/DELETE /api/projects/:id/publish`、`GET /p/:slug` | 发布 / 取消发布 / 公开只读发布页（CSP sandbox） |
+| `POST/DELETE /api/projects/:id/publish`、`GET /p/:slug` | 发布（立即起沙箱）/ 取消发布（回收容器）/ 公开入口：沙箱在跑则 302 到独立端口，否则休眠说明页 |
+| `GET /api/projects/:id/sandbox` | 沙箱状态与预览地址（含仅本人可见的后台管理员口令） |
+| `POST /api/projects/:id/sandbox/start` · `stop` | 启动/重建沙箱（按当前版本）· 停止（保留数据） |
 | `POST /api/settings/byok/test` | BYOK 测试连接（`X-Byok-Base-Url / X-Byok-Model / X-Byok-Key` 头，不落库；同样做白名单 + SSRF 校验） |
 | `POST /api/settings/git/test` · `POST /api/projects/:id/git/push` | 内置 `git_mcp` 测试连接 / 自动建仓（或复用）并推送源码（`X-Git-*` 头，不落库） |
 
 ## 范围边界
 
-- 已完成：T1 工程骨架与部署、T2 访客会话 + 7 张表 + 项目 CRUD、T3 流水线引擎（spec/plan/code/validate/repair）、T4 服务端调度 + SSE 续看、T5 校验修复、T6 工作台 + 沙箱预览、T7 版本迭代与回滚、T8 发布与导出、T9 限流 / 访问码、T10 BYOK（**v0.7 起为唯一模型通路、必填、可多份切换**）、T11 部署上线（`docs/deploy.md` 若存在则按其运维；服务器当前部署在 `/opt/atoms-mvp`）、T12 内置 `git_mcp` 提交源码到 Git。
-- 不做：HTTPS（上线前由 Caddy 启用）、登录账号、每应用独立后端、CI/CD、K8s、Redis、多环境、平台额度与计费。
-- 未实测：T3–T12 的完整端到端生成需要真实大模型 API Key（用户在浏览器填写）；离线单测用 `MockProvider` 覆盖流水线逻辑。
+- 已完成：T1 工程骨架与部署、T2 访客会话 + 表 + 项目 CRUD、T3 流水线引擎、T4 服务端调度 + SSE 续看、T5 校验修复、T6 工作台 + 预览、T7 版本迭代与回滚、T8 发布与导出、T9 限流 / 访问码、T10 BYOK（**v0.7 起为唯一模型通路、必填、可多份切换**）、T11 部署上线、T12 内置 `git_mcp`；**T13 全栈七文件引擎、T14 每应用 Docker 沙箱编排、T15 前端沙箱预览、T16 数据层与真启动校验回修、T17 发布指向运行中沙箱、T18 上线验证与文档（ADR-007）**。
+- 不做：HTTPS（上线前由 Caddy 启用）、**平台级**登录账号（生成物自带独立后台登录）、每应用独立数据库实例（当前为同实例多 schema）、CI/CD、K8s、Redis、多环境、平台额度与计费。
+- 未实测：真实大模型生成的全栈七文件通过真启动校验（离线单测用 `MockProvider` 覆盖；线上已用 MockProvider + 真实 Docker 跑通「生成 → 沙箱 → 后台登录写数据 → 前台读到 → 发布 302」全链路）。

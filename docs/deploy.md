@@ -1,6 +1,6 @@
 # Atoms MVP · 部署与运维手册
 
-> 适用版本：v0.7（仅 BYOK、可多 Key 切换；T1–T12 全量）。目标读者：负责这台云服务器的你。
+> 适用版本：v0.8（ADR-007 全栈生成物 + 每应用 Docker 沙箱；T1–T18 全量）。目标读者：负责这台云服务器的你。
 > 原则：所有密钥只在服务器 `.env` 或用户浏览器；所有操作可回滚、可验证。
 
 ---
@@ -9,13 +9,16 @@
 
 | 服务 | 镜像 / 构建 | 对外端口 | 说明 |
 |---|---|---|---|
-| `caddy` | `apps/web/Dockerfile`（构建 SPA → caddy 镜像） | `80`（`HTTP_PORT` 可改） | 唯一对外入口：静态站点 + `/healthz` + `/api/*` + `/p/*`；启用 HTTPS 后加 `443` |
-| `api` | `apps/api/Dockerfile`（Node 22 非 root，含 `git`） | 不映射 | Fastify API：访客 Cookie、项目/版本/发布、生成调度 + SSE、BYOK 透传、内置 `git_mcp` |
-| `postgres` | `postgres:16-alpine` | `127.0.0.1:5432` | 数据存储；仅本机回环，供排障/备份用 |
+| `caddy` | `apps/web/Dockerfile`（构建 SPA → caddy 镜像） | `80`（`HTTP_PORT` 可改） | 平台入口：静态站点 + `/healthz` + `/api/*` + `/p/*`；启用 HTTPS 后加 `443` |
+| `api` | `apps/api/Dockerfile`（Node 22 非 root，含 `git`） | 不映射 | Fastify API：访客 Cookie、项目/版本/发布、生成调度 + SSE、BYOK 透传、内置 `git_mcp`、沙箱编排（挂 `docker.sock`） |
+| `postgres` | `postgres:16-alpine` | `127.0.0.1:5432` | 数据存储（9 张业务表 + 每应用 schema `app_*`）；仅本机回环，供排障/备份用 |
+| `atoms-app-runtime`（按需） | `apps/app-runtime/Dockerfile` 构建 `atoms-app-runtime:latest` | 由 api 编排，**每应用一个容器**，映射宿主端口 `18100+` | 生成物全栈运行时：node:20-alpine + express@4 + pg@8，USER 1000:1000 |
 
 - 代码目录：`/opt/atoms-mvp`；环境变量：`/opt/atoms-mvp/.env`（600，不入库）。
 - 数据卷：`pgdata`（数据库）、`caddy_data` / `caddy_config`。
+- 沙箱源码目录：`/opt/atoms-sandbox`（属主 `1000:1000`，与 api 容器内同路径挂载）。
 - 备份目录：`/opt/atoms-backups`（`atoms-YYYYMMDD-HHMMSS.sql.gz`，默认保留 7 天）。
+- 沙箱网络：`atoms-apps`（普通 bridge；api 与 postgres 由 api 启动时自动接入）。
 
 ---
 
@@ -34,10 +37,18 @@ cp .env.example .env && chmod 600 .env
 # 编辑 .env：POSTGRES_PASSWORD、DATABASE_URL（与密码一致）、SESSION_SECRET（openssl rand -hex 32）、
 #           APP_BASE_URL、HTTP_PORT=80、BYOK_ALLOWED_HOSTS（必填：允许用户手填的接口域名白名单，逗号分隔）
 # 可选：TRIAL_ACCESS_CODE（试用访问码）、GIT_ALLOWED_HOSTS
+# 沙箱（v0.8）：SANDBOX_ENABLED=true、SANDBOX_NETWORK=atoms-apps、SANDBOX_NETWORK_INTERNAL=false、
+#   SANDBOX_PORT_BASE=18100、SANDBOX_HOST_PATH=/opt/atoms-sandbox、SANDBOX_DB_HOST=postgres、
+#   DOCKER_SOCKET_GID=$(stat -c %g /var/run/docker.sock)（取实际输出值）
+
+# 2.5) 沙箱前置（v0.8）：安全组放行 18100-20000；建目录并归属 api 容器用户；构建应用运行时镜像
+mkdir -p /opt/atoms-sandbox && chown 1000:1000 /opt/atoms-sandbox && chmod 755 /opt/atoms-sandbox
+cd /opt/atoms-mvp/apps/app-runtime && docker build -t atoms-app-runtime:latest . && cd /opt/atoms-mvp
 
 # 3) 构建并启动（api 入口会先自动执行数据库迁移）
 docker compose up -d --build
 docker compose ps
+docker compose logs api --tail 20 | grep -E '沙箱|joinedNetwork'   # 期望：沙箱已就绪 … joinedNetwork: true
 
 # 4) 验收
 curl -s http://127.0.0.1/healthz      # {"ok":true,...,"checks":{"db":"up"}}
@@ -74,6 +85,7 @@ curl -s http://127.0.0.1/healthz
 
 - 迁移随 `api` 容器启动自动执行（`docker-entrypoint.sh` 先 `drizzle` 迁移再起服务），幂等可重复执行。
 - 只改了前端或后端时 `--build` 只会重建变化层（有缓存，通常 < 1 分钟）。
+- 沙箱：升级代码时**不要删** `/opt/atoms-sandbox`（保留各应用源码与数据 schema）；api 重建后会自动重新接入 `atoms-apps` 网络。若同时改了 `apps/app-runtime/Dockerfile`，需重新 `docker build -t atoms-app-runtime:latest .`；已在运行的应用容器需在工作台点「重新启动」或在下次生成时重建。
 
 **回滚（两种）**：
 
@@ -118,7 +130,10 @@ docker tag atoms-mvp-api:latest atoms-mvp-api:prev && docker tag atoms-mvp-caddy
 ## 6. 安全清单（上线后逐项确认）
 
 - [ ] 服务器登录已改用强密码 / 仅密钥登录；更稳妥：`sshd_config` 设 `PasswordAuthentication no`，只留密钥登录（**先确认部署密钥能登录并备份好**）。
-- [ ] 云厂商安全组只放行 `22 / 80`（启用 HTTPS 后加 `443`）；`5432`、`3000` 不对外。
+- [ ] 云厂商安全组放行 `22 / 80`（启用 HTTPS 后加 `443`）**以及应用沙箱端口段 `18100–20000`（ADR-007 独立端口预览，线上已放行）**；`5432`、`3000` 不对外。
+      > 预览端口属公网暴露（无平台鉴权，仅靠不可枚举的容器端口；单人自用可接受）。若后续多人使用，需在应用容器前加访问控制。
+- [ ] 沙箱安全边界确认：`SANDBOX_NETWORK_INTERNAL=false`（Docker internal 网络不支持端口发布，见 ADR-007 §8）；生成物容器可出网、与平台共用 DB 用户 `atoms`（schema 隔离）——已记录为已知局限，多人使用前需加 egress 白名单与每应用独立 DB 角色。
+- [ ] `/opt/atoms-sandbox` 属主 `1000:1000`；`atoms-app-runtime:latest` 已构建且 `docker run --rm --read-only --user 1000:1000 --tmpfs /tmp atoms-app-runtime:latest node -e "require('express');require('pg');console.log('ok')"` 输出 ok。
 - [ ] `/opt/atoms-mvp/.env` 权限 600、属主 root；`.env` 不在 Git 中。
 - [ ] `/opt/atoms-backups` 权限 700，备份文件 600。
 - [ ] 若担心被刷，设置 `TRIAL_ACCESS_CODE`，并把每 IP 每小时次数 `IP_HOURLY_RATE_LIMIT` 调到预算可承受范围。
@@ -153,7 +168,12 @@ docker tag atoms-mvp-api:latest atoms-mvp-api:prev && docker tag atoms-mvp-caddy
 | 点生成提示「Base URL 不能直接使用 IP 地址 / 必须以 https:// 开头 / 指向内网地址」 | 属于 SSRF 防护：只能填写公网 https 域名，不能填 IP、http、带账号密码或指向内网 / 云元数据的地址 |
 | 生成失败 `PROVIDER_*` | 到设置页「测试连接」；按错误码处理：401 Key 无效、429 限流、402 余额不足、404 多为 Base URL 路径不对（通常需要以 `/v1` 结尾）、网络不可达 |
 | 生成后停在「等待确认方案」但刷新后无法确认 | 服务重启会丢失内存中的 Key（BYOK 不留存服务端），重新生成方案即可 |
-| 发布页打不开 / 空白 | `curl -i http://<IP>/p/<slug>` 看是否 404（未发布或 slug 不存在）；发布页带 `CSP sandbox`，运行在不透明源，属正常 |
+| 发布页打不开 / 空白 | `curl -i http://<IP>/p/<slug>` 看状态：302 到 `http://<IP>:<port>/`（应用在跑，跟随后应 200）；200 休眠页（容器空闲回收，去工作台启动沙箱）；404（未发布或 slug 不存在）。旧快照模式带 `CSP sandbox`，属正常 |
+| 工作台预览区显示「应用启动失败」 | 看面板上的 `lastError` 与生成日志里的 `sandbox:error`（带容器日志尾部）；常见：生成物 `server.js` 语法/运行时错误、`db/schema.sql` 用了保留字（如列名 `desc`→改 `description`）、`/api/health` 未实现。直接看容器日志：`docker logs <容器名> --tail 50` |
+| 预览 iframe 空白 / 公网打不开 `18100+` | ① 安全组是否放行 `18100–20000`（`curl -m 5 http://<IP>:<port>/api/health` 应从外网 200）；② `docker ps --filter name=atoms-app` 看端口映射；③ 服务器本机 `curl http://127.0.0.1:<port>/api/health` 确认应用活着；④ `docker compose logs api \| grep 沙箱` 看是否 `joinedNetwork:true` |
+| 应用内数据读写 500 / 表不存在 | 应用容器连不上库或 `search_path` 失效：确认 `atoms-apps` 网络中有 `postgres`（别名 `postgres`）；确认 `SANDBOX_NETWORK_INTERNAL=false`（internal 网络不支持端口发布）；`DATABASE_URL` 的 `options` 空格必须编码为 `%20`（代码已处理） |
+| 沙箱容器起不来（Docker socket 权限） | `docker compose logs api` 出现 `EACCES /var/run/docker.sock`：确认 `.env` 的 `DOCKER_SOCKET_GID` 等于 `stat -c %g /var/run/docker.sock`（按实际输出填写），并确认 compose 里 `group_add` 与 socket 挂载存在；`docker compose up -d` 重建 api |
+| 沙箱目录写不进去 / 挂载为空 | `/opt/atoms-sandbox` 需属主 `1000:1000`（`chown 1000:1000 /opt/atoms-sandbox`），且 compose 为同路径挂载 `${SANDBOX_HOST_PATH}:${SANDBOX_HOST_PATH}` |
 | Git 提交失败 | 设置页「测试连接」验证 Token；常见为 401 Token 无效、403 无建仓权限、仓库重名冲突、分支保护；`docker compose logs api` 有脱敏后的原因 |
 | 忘记访问码 / 要换访问码 | 改 `.env` 的 `TRIAL_ACCESS_CODE` → `docker compose up -d api`（访客需重新输入新码） |
 | 网站能打开但 SSH 22 连不上（TCP 能通、收不到 banner 或超时） | 多数是 `sshd` 异常或云厂商对 22 的临时限制：先稍等重试；持续不通时用云厂商控制台 **重启实例 / VNC 登录**，执行 `systemctl restart sshd`。重启后 `docker`（已 enabled）与 `restart: unless-stopped` 的容器会自动恢复，`/healthz` 应回到 200；若仍不通，检查安全组是否放行当前来源 IP 的 22 端口 |
@@ -163,5 +183,6 @@ docker tag atoms-mvp-api:latest atoms-mvp-api:prev && docker tag atoms-mvp-caddy
 ## 9. 容量与扩容触发条件
 
 - 当前单机（示例规格：2 vCPU / 4G 级内存）线程内调度：`MAX_CONCURRENT_RUNS=3`，适合客户试用（DAU ≤ 百级 `[估算]`，取决于用户自带 Key 的模型速度）。
-- **先加资源**：内存升到 4G+、或 `MAX_CONCURRENT_RUNS` 调到 4–5（注意模型调用是 IO 等待，CPU 不是主要瓶颈，内存与连接数才是）。
-- **需要扩容的信号**：并发槽长期打满、API 内存持续 > 80%、需要零停机发版 → 把 `api` 拆成多副本 + 把进程内队列换成外部队列（如 Redis/BullMQ），并把发布页/生成事件通过共享存储同步（M2，见方案 ADR-005）。
+- **沙箱资源**：每应用容器默认 `256MB / 0.5 CPU / 128 pids`；`SANDBOX_MAX_APPS=8` 时上限约 `8 × 256MB = 2GB` 额外内存（`[估算]`，不含内核页缓存），4G 级内存机器建议把 `SANDBOX_MAX_APPS` 控制在 `4–6` 或按需扩容。空闲超过 `SANDBOX_IDLE_MINUTES`（默认 10）的容器会被自动停止释放资源。
+- **先加资源**：内存升到 8G+、或 `MAX_CONCURRENT_RUNS` 调到 4–5（注意模型调用是 IO 等待，CPU 不是主要瓶颈，内存与连接数才是）。
+- **需要扩容的信号**：并发槽长期打满、API 内存持续 > 80%、沙箱容器数常触及 `SANDBOX_MAX_APPS`、需要零停机发版 → 把 `api` 拆成多副本 + 把进程内队列换成外部队列（如 Redis/BullMQ），并把发布页/生成事件通过共享存储同步（M2，见方案 ADR-005）；沙箱侧可迁移到独立节点或 microVM 沙箱平台。
