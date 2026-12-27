@@ -36,7 +36,7 @@ export function specPrompt(idea: string): Omit<LLMRequest, 'stage' | 'payload' |
 当前角色：Emma（产品规划）。只输出一个 JSON 对象，不要任何其它字符。结构：
 {"appName":"应用名(<=20字)","tagline":"一句话定位","views":[{"id":"英文短横线","title":"页面名","sections":[{"name":"区块名","purpose":"目的","components":["组件"]}]}],"dataModel":[{"entity":"实体","fields":[{"name":"字段","type":"string|number|boolean"}],"seedCount":2}],"design":{"style":"风格","primaryColor":"#4f46e5","accentColor":"#f59e0b","tone":"语气"},"outOfScope":["不做的事"]}
 要求：1-3 个视图；每个视图 1-3 个区块；这是一个有前台的网站（可带后台管理页），服务端用 Node.js + Express，数据存本应用独立的 Postgres schema（表结构由 db/schema.sql 声明）；不要求支付/短信/邮件/第三方登录/外部 API，请在 outOfScope 里写明「不做真实支付 / 不做外部 API 调用」。`;
-  return { system, messages: [{ role: 'user', content: `用户想法：\n"""\n${idea}\n"""` }], json: true, maxTokens: 1400 };
+  return { system, messages: [{ role: 'user', content: `用户想法：\n"""\n${idea}\n"""` }], json: true, maxTokens: 3000 };
 }
 
 export function planPrompt(idea: string, spec: BuildSpec): Omit<LLMRequest, 'stage' | 'payload' | 'signal'> {
@@ -54,7 +54,9 @@ export function planPrompt(idea: string, spec: BuildSpec): Omit<LLMRequest, 'sta
     system,
     messages: [{ role: 'user', content: `想法：\n"""\n${idea}\n"""\n\n产品方案 JSON：\n${JSON.stringify(spec)}` }],
     json: true,
-    maxTokens: 1600,
+    // 配置对象容易写长（domContract / interactions）；带思考过程的推理模型还会先吃掉一段 reasoning tokens，
+    // 上限太小会导致 JSON 中途截断，故留足预算。
+    maxTokens: 4000,
   };
 }
 
@@ -123,7 +125,7 @@ affect 是 html / css / js / admin_html / admin_js / server / sql 的非空子�
       },
     ],
     json: true,
-    maxTokens: 800,
+    maxTokens: 2000,
   };
 }
 

@@ -131,11 +131,13 @@ export class OpenAICompatibleProvider implements LLMProvider {
             continue;
           }
           const obj = parsed as {
-            choices?: Array<{ delta?: { content?: unknown } }>;
+            choices?: Array<{ delta?: { content?: unknown }; finish_reason?: unknown }>;
             usage?: { prompt_tokens?: unknown; completion_tokens?: unknown };
           };
           const delta = obj.choices?.[0]?.delta?.content;
           if (typeof delta === 'string' && delta.length > 0) yield { text: delta };
+          const finishReason = obj.choices?.[0]?.finish_reason;
+          if (typeof finishReason === 'string' && finishReason.length > 0) yield { finishReason };
           if (obj.usage && typeof obj.usage === 'object') {
             yield {
               usage: {

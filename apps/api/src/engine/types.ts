@@ -32,6 +32,8 @@ export interface LLMUsage {
 export interface LLMChunk {
   text?: string;
   usage?: LLMUsage;
+  /** OpenAI 兼容响应里的 finish_reason（stop / length / content_filter …），用于识别输出被 max_tokens 截断 */
+  finishReason?: string;
 }
 
 export interface LLMProvider {

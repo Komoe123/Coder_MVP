@@ -182,14 +182,15 @@ function throwIfAborted(signal?: AbortSignal): void {
   }
 }
 
-/** 调一次模型（流式收集），可选把 token 增量转成事件 */
+/** 调一次模型（流式收集），可选把 token 增量转成事件；返回完整文本与结束原因 */
 async function collect(
   provider: LLMProvider,
   req: LLMRequest,
   usage: LLMUsage,
   hooks?: { onDelta?: (text: string) => void },
-): Promise<string> {
+): Promise<{ text: string; truncated: boolean }> {
   let text = '';
+  let finishReason: string | undefined;
   try {
     for await (const chunk of provider.stream(req)) {
       if (chunk.text) {
@@ -197,14 +198,22 @@ async function collect(
         hooks?.onDelta?.(chunk.text);
       }
       if (chunk.usage) addUsage(usage, chunk.usage);
+      if (chunk.finishReason) finishReason = chunk.finishReason;
     }
   } catch (err) {
     if (isAbort(err)) throw err;
     if (err instanceof EngineError) throw err;
     throw new EngineError('PROVIDER_UNREACHABLE', err instanceof Error ? err.message : '模型调用失败');
   }
-  return text;
+  return { text, truncated: finishReason === 'length' };
 }
+
+/**
+ * 重试时给模型的补充提示：上一次输出被 max_tokens 截断（常见于带思考过程的推理模型）。
+ * 不把截断的半截 JSON 回灌，只告知原因并要求更精简地输出同一结构。
+ */
+const TRUNCATED_RETRY_HINT =
+  '\n\n注意：你上一次的输出因长度达到上限被截断，JSON 不完整。这次必须完整闭合 JSON：内容要更精简（role / purpose 控制在 30 字以内，减少 domContract、interactions 的条数），不要输出任何 JSON 之外的文字。';
 
 // ---------------- Spec（Emma） ----------------
 
@@ -216,10 +225,12 @@ export async function generateSpec(
 ): Promise<{ spec: BuildSpec; usage: LLMUsage }> {
   const usage = zeroUsage();
   emit({ type: 'stage_started', stage: 'spec' });
+  let hint = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     throwIfAborted(signal);
     const base = specPrompt(idea);
-    const raw = await collect(
+    if (hint) base.messages = base.messages.map((m, i) => (i === base.messages.length - 1 ? { ...m, content: m.content + hint } : m));
+    const { text: raw, truncated } = await collect(
       provider,
       { ...base, stage: 'spec', signal, payload: { idea } },
       usage,
@@ -232,8 +243,14 @@ export async function generateSpec(
       return { spec, usage };
     } catch (err) {
       if (attempt === 1) {
-        throw new EngineError('MODEL_OUTPUT_INVALID', `方案格式不合法：${err instanceof Error ? err.message : '解析失败'}`);
+        throw new EngineError(
+          'MODEL_OUTPUT_INVALID',
+          truncated
+            ? '方案输出被上限截断（JSON 不完整），请换用上下文/输出更长的模型或重试'
+            : `方案格式不合法：${err instanceof Error ? err.message : '解析失败'}`,
+        );
       }
+      hint = truncated ? TRUNCATED_RETRY_HINT : '';
     }
   }
   throw new EngineError('MODEL_OUTPUT_INVALID', '方案格式不合法');
@@ -250,10 +267,12 @@ export async function generatePlan(
 ): Promise<{ plan: BuildPlan; usage: LLMUsage }> {
   const usage = zeroUsage();
   emit({ type: 'stage_started', stage: 'plan' });
+  let hint = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     throwIfAborted(signal);
     const base = planPrompt(idea, spec);
-    const raw = await collect(
+    if (hint) base.messages = base.messages.map((m, i) => (i === base.messages.length - 1 ? { ...m, content: m.content + hint } : m));
+    const { text: raw, truncated } = await collect(
       provider,
       { ...base, stage: 'plan', signal, payload: { idea, spec } },
       usage,
@@ -275,8 +294,15 @@ export async function generatePlan(
       return { plan, usage };
     } catch (err) {
       if (attempt === 1) {
-        throw new EngineError('MODEL_OUTPUT_INVALID', `架构计划格式不合法：${err instanceof Error ? err.message : '解析失败'}`);
+        throw new EngineError(
+          'MODEL_OUTPUT_INVALID',
+          truncated
+            ? '架构计划输出被上限截断（JSON 不完整），请换用输出上限更高的模型或重试'
+            : `架构计划格式不合法：${err instanceof Error ? err.message : '解析失败'}`,
+        );
       }
+      // 截断重试：提示精简输出；否则用原有提示重试一次
+      hint = truncated ? TRUNCATED_RETRY_HINT : '';
     }
   }
   throw new EngineError('MODEL_OUTPUT_INVALID', '架构计划格式不合法');
@@ -295,10 +321,16 @@ async function generateOneFile(
   const path = filePathOf(file);
   emit({ type: 'stage_started', stage: 'code', file: path });
   const base = filePrompt(file, ctx);
-  const text = await collect(
-    provider,
-    {
+  // 带思考过程的推理模型（如 deepseek 系列）会先消耗 reasoning tokens 再输出正文，
+  // 单次上限过小会把文件内容截断成半截（语法必然不合法）。给足输出预算。
+  const MAX_TOKENS_TRY = [8000, 12000];
+  let text = '';
+  let truncated = false;
+  for (let attempt = 0; attempt < MAX_TOKENS_TRY.length; attempt++) {
+    throwIfAborted(signal);
+    const req = {
       ...base,
+      maxTokens: MAX_TOKENS_TRY[attempt],
       stage: file,
       signal,
       payload: {
@@ -308,12 +340,39 @@ async function generateOneFile(
         existing: ctx.existingFiles?.[path],
         instruction: ctx.instruction,
       },
-    },
-    usage,
-    { onDelta: (delta) => emit({ type: 'delta', stage: 'code', file: path, text: delta }) },
-  );
+    };
+    // 第一次正常流式转发 delta；重试时先缓冲，只有结果完整才以外层 text 一次性替换展示（applyEvent 为追加式）
+    const first = attempt === 0;
+    text = '';
+    let streamed = '';
+    const r = await collect(
+      provider,
+      req,
+      usage,
+      first
+        ? { onDelta: (delta) => emit({ type: 'delta', stage: 'code', file: path, text: delta }) }
+        : {
+            onDelta: (delta) => {
+              streamed += delta;
+            },
+          },
+    );
+    text = r.text;
+    truncated = r.truncated;
+    if (!truncated && text.trim().length > 0) break;
+    if (!first) {
+      // 第二次仍截断：交给 validator/repair 或直接报错前，尽量保留已有内容
+      text = streamed || text;
+    }
+  }
   const cleaned = stripCodeFence(text).trim();
   if (!cleaned) throw new EngineError('MODEL_OUTPUT_INVALID', `${path} 生成结果为空`);
+  if (truncated) {
+    throw new EngineError(
+      'MODEL_OUTPUT_INVALID',
+      `${path} 生成内容被模型输出上限截断，请换用输出上限更高的模型或重试`,
+    );
+  }
   emit({ type: 'file_done', path, bytes: Buffer.byteLength(cleaned, 'utf8') });
   return cleaned;
 }
@@ -345,7 +404,7 @@ export async function iterateFiles(
   const usage = zeroUsage();
   emit({ type: 'stage_started', stage: 'iterate' });
   const p = iteratePlanPrompt(ctx);
-  const raw = await collect(
+  const { text: raw } = await collect(
     provider,
     { ...p, stage: 'iterate', signal, payload: { idea: ctx.idea, files: ctx.files, instruction: ctx.instruction } },
     usage,
@@ -431,10 +490,11 @@ export async function validateAndRepair(
       if (!fileIssues || fileIssues.length === 0) continue;
       emit({ type: 'stage_started', stage: 'review', file: path });
       const base = repairPrompt(file, files[path] ?? '', fileIssues);
-      const raw = await collect(
+      const { text: raw } = await collect(
         provider,
         {
           ...base,
+          maxTokens: 12000,
           stage: 'repair',
           signal,
           payload: { idea: ctx.idea, spec: ctx.spec, plan: ctx.plan, file: path, content: files[path] ?? '', issues: fileIssues },

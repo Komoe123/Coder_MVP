@@ -122,6 +122,69 @@ describe('内置演示引擎跑通完整流水线', () => {
     expect(validateFiles(rep.files)).toEqual([]);
     expect(events.some((e) => e.type === 'repair')).toBe(true);
   });
+
+  it('推理模型截断重试：plan 首次被 max_tokens 截断（finish_reason=length），带着精简提示重试后成功', async () => {
+    const base = new MockProvider('mock-builder-v1');
+    const events: BuildEvent[] = [];
+    const emit = (e: BuildEvent): void => {
+      events.push(e);
+    };
+    const { spec } = await pipeline.generateSpec(base, IDEA, emit);
+
+    let planCalls = 0;
+    let retryPrompt = '';
+    const reasoning: LLMProvider = {
+      keySource: 'byok',
+      model: 'reasoning-m',
+      async *stream(req: LLMRequest) {
+        if (req.stage === 'plan') {
+          planCalls++;
+          if (planCalls === 1) {
+            yield { text: '{"files":[{"path":"public/index.html","role":"截断的半截 JSON' };
+            yield { finishReason: 'length' };
+            return;
+          }
+          retryPrompt = req.messages[req.messages.length - 1]?.content ?? '';
+        }
+        yield* base.stream(req);
+      },
+    };
+
+    const { plan } = await pipeline.generatePlan(reasoning, IDEA, spec, emit);
+    expect(planCalls).toBe(2);
+    expect(retryPrompt).toContain('长度达到上限被截断');
+    expect(plan.files).toHaveLength(7);
+  });
+
+  it('截断重试仍失败：报 MODEL_OUTPUT_INVALID 且说明被上限截断', async () => {
+    const base = new MockProvider('mock-builder-v1');
+    const events: BuildEvent[] = [];
+    const emit = (e: BuildEvent): void => {
+      events.push(e);
+    };
+    const { spec } = await pipeline.generateSpec(base, IDEA, emit);
+    const alwaysTruncated: LLMProvider = {
+      keySource: 'byok',
+      model: 'tiny',
+      async *stream(req: LLMRequest) {
+        if (req.stage === 'plan') {
+          yield { text: '{"files":[' };
+          yield { finishReason: 'length' };
+          return;
+        }
+        yield* base.stream(req);
+      },
+    };
+    let caught: unknown;
+    try {
+      await pipeline.generatePlan(alwaysTruncated, IDEA, spec, emit);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(EngineError);
+    expect((caught as EngineError).code).toBe('MODEL_OUTPUT_INVALID');
+    expect((caught as EngineError).message).toContain('截断');
+  });
 });
 
 describe('发布页 HTML 拼装', () => {
