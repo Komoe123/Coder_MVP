@@ -71,7 +71,7 @@ const FILE_RULES: Record<FileKey, string> = {
 - 后台登录：POST /api/auth/login 校验 req.body.password 与 process.env.ADMIN_PASSWORD（常量时间比较 crypto.timingSafeEqual），通过后下发基于 process.env.SESSION_SECRET 的 HMAC 签名 HttpOnly cookie（名称为 atoms_admin）；POST /api/auth/logout 清除；GET /api/auth/me 返回是否已登录；
 - /admin 路径返回 public/admin.html（若不存在可退化为内联的极简后台登录页）；写接口与 /api/admin/* 必须校验登录态，未登录返回 401；
 - 不要依赖任何第三方包以外的模块（仅 express、pg、node:crypto、node:path、node:fs）；不要写死任何密钥；不要访问外部网络。`,
-  sql: `只输出 db/schema.sql 的完整内容，不要代码围栏。要求：幂等的 Postgres 建表语句（CREATE TABLE IF NOT EXISTS <表名> (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), title text NOT NULL, desc text DEFAULT '', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())）；每个数据集合（与 server.js 的 /api/data/:collection 对应）一张表；表名用小写字母、数字、下划线（如 items、posts、products），不要用保留字；不要写 DROP / TRUNCATE / DELETE；不要使用 schema 前缀（平台会在应用 schema 内执行）。`,
+  sql: `只输出 db/schema.sql 的完整内容，不要代码围栏。要求：幂等的 Postgres 建表语句（CREATE TABLE IF NOT EXISTS <表名> (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), title text NOT NULL, description text DEFAULT '', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())）；每个数据集合（与 server.js 的 /api/data/:collection 对应）一张表；表名用小写字母、数字、下划线（如 items、posts、products），不要用保留字；**列名绝对不要用 desc（PostgreSQL 保留字，会报 syntax error），说明字段统一用 description**；不要写 DROP / TRUNCATE / DELETE；不要使用 schema 前缀（平台会在应用 schema 内执行）。`,
 };
 
 export function filePrompt(

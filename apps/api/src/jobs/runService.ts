@@ -652,12 +652,11 @@ export class RunService {
       if (round === maxRounds) break;
       const logsTail = (sandbox.logs ?? '').trim().slice(-3000);
       const issue = `启动失败：${sandbox.errorMessage ?? '探活失败'}${logsTail ? `\n容器日志（最后 3000 字）：\n${logsTail}` : ''}`;
-      emit({ type: 'sandbox', status: 'error', message: issue });
-      emit({ type: 'repair', round: round + 1, issues: [`server.js: ${issue}`] });
-
-      // 选择要回修的文件：优先 server.js；若日志明显指向建表 SQL 则改 db/schema.sql
-      const sqlProblem = /schema\.sql|SQL|relation .* does not exist|syntax error at or near/i.test(logsTail);
+      // 选择要回修的文件：日志指向建表/数据库问题时改 db/schema.sql，其余改 server.js
+      const sqlProblem = /schema\.sql|syntax error at or near|\b(relation|column|table)\b.*does not exist|duplicate key|violates/i.test(logsTail);
       const targetPath = sqlProblem ? 'db/schema.sql' : 'server.js';
+      emit({ type: 'sandbox', status: 'error', message: issue });
+      emit({ type: 'repair', round: round + 1, issues: [`${targetPath}: ${issue}`] });
       const key = fileKeyOfPath(targetPath);
       if (!key) break;
       const base = repairPrompt(key, files[targetPath] ?? '', [issue]);

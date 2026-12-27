@@ -351,7 +351,7 @@ app.post('/api/data/:collection', requireAdmin, async function (req, res) {
   if (!table) return res.status(400).json({ error: '非法集合名' });
   const body = req.body || {};
   try {
-    const result = await pool.query('INSERT INTO ' + table + ' (title, desc) VALUES ($1, $2) RETURNING to_jsonb(' + table + ') AS doc', [String(body.title || '').slice(0, 200), String(body.desc || '').slice(0, 500)]);
+    const result = await pool.query('INSERT INTO ' + table + ' (title, description) VALUES ($1, $2) RETURNING to_jsonb(' + table + ') AS doc', [String(body.title || '').slice(0, 200), String(body.description || body.desc || '').slice(0, 500)]);
     res.status(201).json({ data: result.rows[0].doc });
   } catch (err) {
     res.status(500).json({ error: '写入失败' });
@@ -363,7 +363,7 @@ app.put('/api/data/:collection/:id', requireAdmin, async function (req, res) {
   if (!table) return res.status(400).json({ error: '非法集合名' });
   const body = req.body || {};
   try {
-    const result = await pool.query('UPDATE ' + table + ' SET title = COALESCE($1, title), desc = COALESCE($2, desc), updated_at = now() WHERE id = $3 RETURNING to_jsonb(' + table + ') AS doc', [body.title != null ? String(body.title).slice(0, 200) : null, body.desc != null ? String(body.desc).slice(0, 500) : null, req.params.id]);
+    const result = await pool.query('UPDATE ' + table + ' SET title = COALESCE($1, title), description = COALESCE($2, description), updated_at = now() WHERE id = $3 RETURNING to_jsonb(' + table + ') AS doc', [body.title != null ? String(body.title).slice(0, 200) : null, body.description != null ? String(body.description).slice(0, 500) : (body.desc != null ? String(body.desc).slice(0, 500) : null), req.params.id]);
     if (result.rowCount === 0) return res.status(404).json({ error: '数据不存在' });
     res.json({ data: result.rows[0].doc });
   } catch (err) {
@@ -466,7 +466,7 @@ function canonicalAdminJs(): string {
     if (!items.length) html = '<li class="empty">还没有内容，添加第一条吧。</li>';
     for (var i = 0; i < items.length; i++) {
       var it = items[i] || {};
-      html += '<li class="item"><div class="item-main"><strong>' + esc(it.title) + '</strong><span>' + esc(it.desc || '') + '</span></div>';
+      html += '<li class="item"><div class="item-main"><strong>' + esc(it.title) + '</strong><span>' + esc(it.description || it.desc || '') + '</span></div>';
       html += '<button type="button" class="btn-ghost" data-del="' + esc(it.id) + '">删除</button></li>';
     }
     listEl.innerHTML = html;
@@ -529,10 +529,11 @@ function canonicalAdminJs(): string {
 }
 
 function canonicalSchemaSql(): string {
+  // 注意：desc 是 PostgreSQL 保留字（ORDER BY ... DESC），列名必须用 description
   return `CREATE TABLE IF NOT EXISTS items (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   title text NOT NULL,
-  desc text NOT NULL DEFAULT '',
+  description text NOT NULL DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -647,7 +648,7 @@ function canonicalJs(spec: BuildSpec, views: ViewDef[]): string {
     if (!cached.length) html += '<li class="empty">还没有内容，去后台 /admin 登录后添加第一条吧。</li>';
     for (var i = 0; i < cached.length; i++) {
       var it = cached[i] || {};
-      html += '<li class="item"><div class="item-main"><strong>' + esc(it.title) + '</strong><span>' + esc(it.desc || '') + '</span></div>';
+      html += '<li class="item"><div class="item-main"><strong>' + esc(it.title) + '</strong><span>' + esc(it.description || it.desc || '') + '</span></div>';
       html += '<button type="button" class="btn-ghost" data-remove="' + esc(it.id) + '">删除</button></li>';
     }
     html += '</ul><p class="muted">新增与删除请在管理后台完成（<a href="/admin">/admin</a>）。数据由本应用的 Express 服务端持久化到 Postgres。</p></section>';
