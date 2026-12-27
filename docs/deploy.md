@@ -154,6 +154,7 @@ docker tag atoms-mvp-api:latest atoms-mvp-api:prev && docker tag atoms-mvp-caddy
 | 发布页打不开 / 空白 | `curl -i http://<IP>/p/<slug>` 看是否 404（未发布或 slug 不存在）；发布页带 `CSP sandbox`，运行在不透明源，属正常 |
 | Git 提交失败 | 设置页「测试连接」验证 Token；常见为 401 Token 无效、403 无建仓权限、仓库重名冲突、分支保护；`docker compose logs api` 有脱敏后的原因 |
 | 忘记访问码 / 要换访问码 | 改 `.env` 的 `TRIAL_ACCESS_CODE` → `docker compose up -d api`（访客需重新输入新码） |
+| 网站能打开但 SSH 22 连不上（TCP 能通、收不到 banner 或超时） | 多数是 `sshd` 异常或云厂商对 22 的临时限制：先稍等重试；持续不通时用云厂商控制台 **重启实例 / VNC 登录**，执行 `systemctl restart sshd`。重启后 `docker`（已 enabled）与 `restart: unless-stopped` 的容器会自动恢复，`/healthz` 应回到 200；若仍不通，检查安全组是否放行当前来源 IP 的 22 端口 |
 
 ---
 

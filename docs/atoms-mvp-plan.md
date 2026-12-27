@@ -6,6 +6,7 @@
 > v0.6 变更：「提交源码到 Git」升级为**平台默认内置 Git MCP（`git_mcp`）** —— 用户只需在设置里填「平台 + 账户 + Token」，仓库由 `git_mcp` 自动创建（默认私有，`atoms-<slug>`）或复用，再 commit + push；不再要求用户填仓库地址与分支（可改的都是高级选项）。
 > v0.5 变更：新增「源码提交到 Git」—— 任一版本可一键提交并推送到用户指定的 Git 仓库（HTTPS + PAT，兼容 GitHub / GitLab / Gitee / 自建 Gitea），一次版本一个 commit，token 不落库不写日志；API 运行镜像已在 T1 预装 git；新增 M0-T12、`git_pushes` 表、`/api/projects/:id/git/push` 与 `GIT_ALLOWED_HOSTS` 白名单。
 > v0.4 变更（相对 v0.3）：部署形态改为**自有云服务器**（Docker Compose：Caddy + Node API + PostgreSQL），补上真正的后端——服务端生成编排、可恢复的 SSE 事件流、服务端访客会话与归属校验、平台模型 Key 放服务端环境变量、BYOK 经服务端透传（白名单防 SSRF）、服务端配额限流、每日备份。保留 v0.2/v0.3 的产品决策：不做登录账号、支持自带 API Key、生成物为多文件静态 Web 应用。
+> **v0.7 生效范围**：本文档 §1–§14 中残留的「平台额度 / 平台模型 / `PLATFORM_*` / 每日次数 / 全局熔断 / `QUOTA_EXCEEDED`」等表述均为 v0.6 及以前的历史设计，**已作废**；现状一律以 v0.7 变更说明、§5.4 与 ADR-006 为准（仅 BYOK 必填、可配置多份 Key 并切换、不设平台额度、不设每日次数与全局熔断）。
 
 ---
 
