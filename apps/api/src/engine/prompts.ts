@@ -58,19 +58,30 @@ export function planPrompt(idea: string, spec: BuildSpec): Omit<LLMRequest, 'sta
 }
 
 const FILE_RULES: Record<FileKey, string> = {
-  html: `只输出 public/index.html 的完整内容，不要代码围栏。要求：<!doctype html>、lang="zh-CN"、viewport、title 用 appName；<link rel="stylesheet" href="styles.css"> 与 <script src="app.js"></script>；顶部导航 <nav id="nav">，主容器 <main id="app">，页脚 <footer>；语义化标签；不写内联脚本与内联样式。此文件为前台入口，前台通过 fetch 调用 /api/data/:collection 读数据。`,
+  html: `只输出 public/index.html 的完整内容，不要代码围栏。要求：<!doctype html>、lang="zh-CN"、viewport、title 用 appName；<link rel="stylesheet" href="styles.css"> 与 <script src="app.js"></script>；顶部导航 <nav id="nav">，主容器 <main id="app">，页脚 <footer>；语义化标签；不写内联脚本与内联样式。此文件为前台入口，前台通过 fetch 调用 GET /api/data/:collection 读数据（公开读），公开表单提交调用 POST /api/public/:collection。`,
   css: `只输出 public/styles.css 的完整内容，不要代码围栏。要求：:root 定义 --primary / --accent 等变量（值取方案 design）；现代简洁排版；卡片、按钮、表单、列表、响应式（<=720px 单列）；不要 @import 外链字体；不要依赖任何框架。`,
-  js: `只输出 public/app.js 的完整内容，不要代码围栏。要求：普通浏览器脚本（IIFE，'use strict'，无 import/export、无 TS、无框架）；所有数据读写通过 fetch 调用相对路径 /api/data/<collection>（GET 列表、POST 新增、PUT /<id> 修改、DELETE /<id> 删除），不要使用 window.appStore 或 localStorage 存业务数据；hash 路由渲染 views；每个视图渲染一个可增删的条目列表；所有动态文本必须做 XSS 转义；用事件委托或渲染后绑定，不得使用内联事件属性。`,
+  js: `只输出 public/app.js 的完整内容，不要代码围栏。要求：普通浏览器脚本（IIFE，'use strict'，无 import/export、无 TS、无框架）；数据读取用 fetch 调相对路径 GET /api/data/<collection>（支持 ?limit= / ?offset=），不要使用 window.appStore 或 localStorage 存业务数据；
+- 前台是公开页面（未登录）：**不要调用需要登录的写接口** POST/PUT/DELETE /api/data/<collection>（未登录一定返回 401）；编辑/删除/新增只在后台 /admin 做；
+- 若视图包含公开表单（预约、留言、报名等），提交时 POST /api/public/<collection>（server.js 提供的公开写接口，无需登录，仅新增），请求体字段名与表列一一对应，提交成功后重新 GET 列表刷新；
+- 每条记录的 id 是 uuid 字符串，原样使用，不要 parseInt / 转数字；
+- hash 路由渲染 views；每个视图渲染条目列表（只读展示）；所有动态文本必须做 XSS 转义；用事件委托或渲染后绑定，不得使用内联事件属性。`,
   admin_html: `只输出 public/admin.html 的完整内容，不要代码围栏。这是后台管理页面：<!doctype html>、lang="zh-CN"、viewport；引用 styles.css 与 admin.js；包含登录表单（口令输入 + 登录按钮）、登录后显示的「内容管理」区（新增表单 + 列表 + 退出按钮）；不要写内联脚本与内联样式；不要在前端写死任何口令。`,
-  admin_js: `只输出 public/admin.js 的完整内容，不要代码围栏。要求：普通浏览器脚本（IIFE，'use strict'，无 import/export、无构建）；启动时 fetch('/api/auth/me') 判断登录态；登录表单 POST /api/auth/login { password }（credentials: 'same-origin'），成功切换到管理区；列表读 GET /api/data/items（或实际集合名），新增 POST /api/data/<collection>，删除 DELETE /api/data/<collection>/<id>；退出 POST /api/auth/logout；所有动态文本必须做 XSS 转义；不得使用内联事件属性。`,
+  admin_js: `只输出 public/admin.js 的完整内容，不要代码围栏。要求：普通浏览器脚本（IIFE，'use strict'，无 import/export、无构建）；启动时 fetch('/api/auth/me') 判断登录态（返回 loggedIn 或 authenticated 均可，你写的 server.js 返回什么就用什么）；登录表单 POST /api/auth/login { password }（credentials: 'same-origin'），成功切换到管理区；列表读 GET /api/data/<collection>（或实际集合名），新增 POST /api/data/<collection>，修改 PUT /api/data/<collection>/<id>，删除 DELETE /api/data/<collection>/<id>；**记录 id 是 uuid 字符串，必须原样拼到 URL 里，不要 parseInt / 转数字**；列表响应优先读 data.items（兼容 data.data），新增/修改成功后把新记录写入列表，用接口返回的 item.id（或 data.id）作为记录 id；退出 POST /api/auth/logout；所有动态文本必须做 XSS 转义；不得使用内联事件属性。`,
   server: `只输出 server.js 的完整内容，不要代码围栏。要求：Node.js + Express，CommonJS（require），不要 import/export；监听 process.env.PORT（默认 3000）与 0.0.0.0；express.json() 解析请求体；express.static 托管 public/ 目录；
 - GET /api/health 返回 { ok: true }；
 - 数据表由 db/schema.sql 声明并在容器启动时执行；使用 pg（new Pool({ connectionString: process.env.DATABASE_URL })）连接本应用 schema（取环境变量 APP_SCHEMA，可用 SET search_path TO <schema> 或表名前缀）；
-- 通用数据接口：GET /api/data/:collection（公开读，支持 ?limit= / ?offset=）、POST /api/data/:collection（需登录）、PUT /api/data/:collection/:id（需登录）、DELETE /api/data/:collection/:id（需登录）；collection 必须是 db/schema.sql 里声明过的表名（白名单校验，防 SQL 注入）；
+- 表的主键 id 是 uuid 字符串（gen_random_uuid()）：PUT/DELETE 的 :id 路由参数按 uuid 字符串直接作为 SQL 参数传入（WHERE "id" = $1），**不要 parseInt、不要用 /^\\d+$/ 之类的数字校验**（否则 uuid 永远被拒）；格式非法时返回 400 或 404，不要 500；
+- 通用数据接口：GET /api/data/:collection（公开读，支持 ?limit= / ?offset=，返回 { ok:true, collection, items, data, total, limit, offset }）、POST /api/data/:collection（需登录，返回状态码 201 与 { ok:true, id, item, data }，其中 id 为新建记录 uuid）、PUT /api/data/:collection/:id（需登录，返回 { ok:true, id, item, data }，未找到 404）、DELETE /api/data/:collection/:id（需登录，返回 { ok:true, deleted, id }，未找到 404）；collection 必须是 db/schema.sql 里声明过的表名（白名单校验，防 SQL 注入）；
+- 新增/修改时只写入请求体里实际提供的字段，**不要给未提供的列显式写入 NULL**（未提供的列交给表默认值）；若列 NOT NULL 且无默认值而请求未提供，返回 400 并说明缺少哪个字段；
+- **公开写接口**：POST /api/public/:collection（无需登录，仅支持 INSERT，字段白名单与长度校验同 /api/data/:collection），供前台表单（预约、留言、报名等）提交，返回 201 与 { ok:true, id, item, data }；
 - 后台登录：POST /api/auth/login 校验 req.body.password 与 process.env.ADMIN_PASSWORD（常量时间比较 crypto.timingSafeEqual），通过后下发基于 process.env.SESSION_SECRET 的 HMAC 签名 HttpOnly cookie（名称为 atoms_admin）；POST /api/auth/logout 清除；GET /api/auth/me 返回是否已登录；
 - /admin 路径返回 public/admin.html（若不存在可退化为内联的极简后台登录页）；写接口与 /api/admin/* 必须校验登录态，未登录返回 401；
 - 不要依赖任何第三方包以外的模块（仅 express、pg、node:crypto、node:path、node:fs）；不要写死任何密钥；不要访问外部网络。`,
-  sql: `只输出 db/schema.sql 的完整内容，不要代码围栏。要求：幂等的 Postgres 建表语句（CREATE TABLE IF NOT EXISTS <表名> (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), title text NOT NULL, description text DEFAULT '', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())）；每个数据集合（与 server.js 的 /api/data/:collection 对应）一张表；表名用小写字母、数字、下划线（如 items、posts、products），不要用保留字；**列名绝对不要用 desc（PostgreSQL 保留字，会报 syntax error），说明字段统一用 description**；不要写 DROP / TRUNCATE / DELETE；不要使用 schema 前缀（平台会在应用 schema 内执行）。`,
+  sql: `只输出 db/schema.sql 的完整内容，不要代码围栏。要求：幂等的 Postgres 建表语句，模板：CREATE TABLE IF NOT EXISTS <表名> (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), title text NOT NULL DEFAULT '', description text DEFAULT '', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())；
+- **主键统一 id uuid PRIMARY KEY DEFAULT gen_random_uuid()，不要用 serial / integer 自增**；
+- **任何 NOT NULL 列都必须带 DEFAULT**（尤其 title 必须写成 title text NOT NULL DEFAULT ''），否则接口未传该列时 INSERT 会报 23502（缺少必填字段）；
+- 每个数据集合（与 server.js 的 /api/data/:collection 对应）一张表；表名用小写字母、数字、下划线（如 items、posts、products），不要用保留字；**列名绝对不要用 desc（PostgreSQL 保留字，会报 syntax error），说明字段统一用 description**；
+- 种子数据用 INSERT ... ON CONFLICT DO NOTHING（如需固定 uuid 可直接写 uuid 字面量）；不要写 DROP / TRUNCATE / DELETE；不要使用 schema 前缀（平台会在应用 schema 内执行）。`,
 };
 
 export function filePrompt(

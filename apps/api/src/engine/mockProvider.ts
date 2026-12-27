@@ -532,7 +532,7 @@ function canonicalSchemaSql(): string {
   // 注意：desc 是 PostgreSQL 保留字（ORDER BY ... DESC），列名必须用 description
   return `CREATE TABLE IF NOT EXISTS items (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  title text NOT NULL,
+  title text NOT NULL DEFAULT '',
   description text NOT NULL DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -648,25 +648,12 @@ function canonicalJs(spec: BuildSpec, views: ViewDef[]): string {
     if (!cached.length) html += '<li class="empty">还没有内容，去后台 /admin 登录后添加第一条吧。</li>';
     for (var i = 0; i < cached.length; i++) {
       var it = cached[i] || {};
-      html += '<li class="item"><div class="item-main"><strong>' + esc(it.title) + '</strong><span>' + esc(it.description || it.desc || '') + '</span></div>';
-      html += '<button type="button" class="btn-ghost" data-remove="' + esc(it.id) + '">删除</button></li>';
+      html += '<li class="item"><div class="item-main"><strong>' + esc(it.title) + '</strong><span>' + esc(it.description || it.desc || '') + '</span></div></li>';
     }
-    html += '</ul><p class="muted">新增与删除请在管理后台完成（<a href="/admin">/admin</a>）。数据由本应用的 Express 服务端持久化到 Postgres。</p></section>';
+    html += '</ul><p class="muted">新增、修改与删除请在管理后台完成（<a href="/admin">/admin</a>）。数据由本应用的 Express 服务端持久化到 Postgres。</p></section>';
     html += '<section class="panel"><h2>' + esc(view.note) + '</h2>';
     html += '<p class="muted">数据保存在本应用的 Postgres 数据库中，刷新页面或换设备都不会丢失。</p></section>';
     appEl.innerHTML = html;
-
-    var buttons = appEl.querySelectorAll('[data-remove]');
-    for (var b = 0; b < buttons.length; b++) {
-      (function (btn) {
-        btn.addEventListener('click', function () {
-          api('/api/data/items/' + encodeURIComponent(btn.getAttribute('data-remove')), { method: 'DELETE' }).then(function (res) {
-            if (!res.ok) return;
-            load(view);
-          });
-        });
-      })(buttons[b]);
-    }
   }
 
   function load(view) {

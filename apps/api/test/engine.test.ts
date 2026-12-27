@@ -91,6 +91,37 @@ describe('内置演示引擎跑通完整流水线', () => {
     expect(missing.map((i) => i.message).join('|')).toContain('缺少');
   });
 
+  it('校验能发现生成物的接口契约缺陷：前台调用需登录写接口、id 按数字校验、NOT NULL 无 DEFAULT', () => {
+    const base = new MockProvider('mock-builder-v1');
+    const baseFiles = async () => {
+      const provider = new MockProvider('mock-builder-v1');
+      const emit = (): void => undefined;
+      const { spec } = await pipeline.generateSpec(provider, IDEA, emit);
+      const { plan } = await pipeline.generatePlan(provider, IDEA, spec, emit);
+      const { files } = await pipeline.generateFiles(provider, { idea: IDEA, spec, plan }, emit);
+      return files;
+    };
+    return baseFiles().then((files) => {
+      // 前台公开脚本里用 POST /api/data/<collection>（需登录）→ 应报错
+      const appJs = `${files['public/app.js']}\nfetch('/api/data/reservations', { method: 'POST', body: '{}' });`;
+      const a = validateFiles({ ...files, 'public/app.js': appJs });
+      expect(a.some((i) => i.file === 'public/app.js' && /公开|未登录|api\/public/.test(i.message))).toBe(true);
+
+      // server.js 把 uuid 主键按纯数字校验 → 应报错
+      const srv = `${files['server.js']}\nfunction parseId(value) {\n  if (!/^\\d{1,15}$/.test(String(value))) return null;\n  return Number(value);\n}\n`;
+      const b = validateFiles({ ...files, 'server.js': srv });
+      expect(b.some((i) => i.file === 'server.js' && /uuid/.test(i.message))).toBe(true);
+
+      // schema 里 NOT NULL 但无 DEFAULT 的列 → 应报错
+      const sql = `${files['db/schema.sql']}\nCREATE TABLE IF NOT EXISTS notes (\n  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\n  title text NOT NULL,\n  body text DEFAULT ''\n);\n`;
+      const c = validateFiles({ ...files, 'db/schema.sql': sql });
+      expect(c.some((i) => i.file === 'db/schema.sql' && /NOT NULL/.test(i.message) && /title/.test(i.message))).toBe(true);
+
+      // Mock 产物本身应全部通过
+      expect(validateFiles(files)).toEqual([]);
+    });
+  });
+
   it('自动修复：第一次生成坏了，修复一轮后通过', async () => {
     const base = new MockProvider('mock-builder-v1');
     const events: BuildEvent[] = [];
