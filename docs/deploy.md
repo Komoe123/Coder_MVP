@@ -32,7 +32,7 @@ systemctl enable --now docker
 mkdir -p /opt/atoms-mvp && tar xzf atoms-mvp.tgz -C /opt/atoms-mvp && cd /opt/atoms-mvp
 cp .env.example .env && chmod 600 .env
 # 编辑 .env：POSTGRES_PASSWORD、DATABASE_URL（与密码一致）、SESSION_SECRET（openssl rand -hex 32）、
-#           APP_BASE_URL、HTTP_PORT=80、BYOK_ALLOWED_HOSTS（必填：服务商白名单）
+#           APP_BASE_URL、HTTP_PORT=80、BYOK_ALLOWED_HOSTS（必填：允许用户手填的接口域名白名单，逗号分隔）
 # 可选：TRIAL_ACCESS_CODE（试用访问码）、GIT_ALLOWED_HOSTS
 
 # 3) 构建并启动（api 入口会先自动执行数据库迁移）
@@ -147,9 +147,11 @@ docker tag atoms-mvp-api:latest atoms-mvp-api:prev && docker tag atoms-mvp-caddy
 |---|---|
 | 首页打不开 / 502 | `docker compose ps` → `docker compose logs caddy --tail 50` → `docker compose logs api --tail 50` |
 | `/healthz` 返回 503 `db:down` | `docker compose ps postgres`；`docker compose logs postgres --tail 50`；检查 `.env` 中 `POSTGRES_PASSWORD` 与 `DATABASE_URL` 是否一致；磁盘是否已满 |
-| `api` 启动即退出 | `docker compose logs api`：多为 `.env` 缺项或格式错（配置校验 fail-fast，如 `BYOK_ALLOWED_HOSTS` 未配置 / 不是合法 JSON / 不是 https） |
-| 点生成提示「尚未填写大模型 API Key」 | 前端本机没有配置，或服务端白名单里没有所选服务商；到「设置 → 大模型 API Key」重新添加，确认服务端 `BYOK_ALLOWED_HOSTS` 包含该服务商 |
-| 生成失败 `PROVIDER_*` | 到设置页「测试连接」；按错误码处理：401 Key 无效、429 限流、402 余额不足、网络不可达 |
+| `api` 启动即退出 | `docker compose logs api`：多为 `.env` 缺项或格式错（配置校验 fail-fast，如 `BYOK_ALLOWED_HOSTS` 未配置 / 不是合法域名） |
+| 点生成提示「尚未填写大模型 API Key」 | 前端本机没有配置；到「设置 → 大模型 API Key」重新添加 |
+| 点生成提示「Base URL 域名 xxx 不在平台允许的列表内」 | 服务端 `BYOK_ALLOWED_HOSTS` 没有包含用户手填的接口域名；把它加进 `.env` 后 `docker compose up -d api` 重启生效（或使用 `*.example.com` / `*`） |
+| 点生成提示「Base URL 不能直接使用 IP 地址 / 必须以 https:// 开头 / 指向内网地址」 | 属于 SSRF 防护：只能填写公网 https 域名，不能填 IP、http、带账号密码或指向内网 / 云元数据的地址 |
+| 生成失败 `PROVIDER_*` | 到设置页「测试连接」；按错误码处理：401 Key 无效、429 限流、402 余额不足、404 多为 Base URL 路径不对（通常需要以 `/v1` 结尾）、网络不可达 |
 | 生成后停在「等待确认方案」但刷新后无法确认 | 服务重启会丢失内存中的 Key（BYOK 不留存服务端），重新生成方案即可 |
 | 发布页打不开 / 空白 | `curl -i http://<IP>/p/<slug>` 看是否 404（未发布或 slug 不存在）；发布页带 `CSP sandbox`，运行在不透明源，属正常 |
 | Git 提交失败 | 设置页「测试连接」验证 Token；常见为 401 Token 无效、403 无建仓权限、仓库重名冲突、分支保护；`docker compose logs api` 有脱敏后的原因 |

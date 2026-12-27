@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiRequestError, createProject, fetchHealth, type HealthState } from '../../lib/api';
-import { getActiveByok, listByokEntries } from '../../lib/settings';
+import { baseUrlHost, getActiveByok, listByokEntries } from '../../lib/settings';
 
 function HealthCard({ health }: { health: HealthState }) {
   const base = 'rounded-xl border p-4 text-sm';
@@ -99,7 +99,7 @@ export default function Home() {
         ) : (
           <p className="text-xs text-slate-500">
             已配置 {byokCount} 个模型配置，当前使用：
-            <span className="font-mono text-slate-700">{activeByok ? `${activeByok.providerId} · ${activeByok.model}` : '-'}</span>
+            <span className="font-mono text-slate-700">{activeByok ? `${baseUrlHost(activeByok.baseUrl) || activeByok.baseUrl} · ${activeByok.model}` : '-'}</span>
             （使用你自己的 API Key，
             <Link to="/settings" className="underline hover:text-slate-700">
               管理

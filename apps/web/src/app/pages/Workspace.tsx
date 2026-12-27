@@ -609,7 +609,7 @@ export default function Workspace() {
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
                 <p className="font-medium">需要先配置你自己的大模型 API Key</p>
                 <p className="mt-1 text-xs leading-relaxed text-amber-800">
-                  本 MVP 不设平台额度，所有生成都使用你填写在浏览器本机的 API Key（OpenAI 兼容服务商）。Key 不会写入服务器数据库或日志。
+                  本 MVP 不设平台额度，所有生成都使用你填写在浏览器本机的 Base URL + API Key（OpenAI 兼容接口）。Key 不会写入服务器数据库或日志。
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
                   <Link to="/settings" className="rounded-lg bg-slate-900 px-3 py-1.5 font-medium text-white hover:bg-slate-700">

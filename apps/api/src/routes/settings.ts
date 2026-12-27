@@ -3,7 +3,12 @@ import type { ByokTestResponse, GitTestResponse } from '@atoms/shared';
 import type { AppConfig } from '../lib/config.js';
 import { HttpError } from '../lib/errors.js';
 import { EngineError } from '../engine/types.js';
-import { buildByokProvider, requireByokInputs } from '../lib/modelResolver.js';
+import {
+  assertByokTargetResolvesPublic,
+  buildByokProvider,
+  readModelHeaders,
+  requireByokInputs,
+} from '../lib/modelResolver.js';
 import { SlidingWindowLimiter } from '../lib/rateLimit.js';
 import { gitWhoami, resolveGitPlatform } from '../mcp/git/index.js';
 
@@ -20,19 +25,12 @@ export async function registerSettingsRoutes(app: FastifyInstance, deps: Setting
   const { config } = deps;
   const limiter = new SlidingWindowLimiter(20, 10 * 60 * 1000);
 
-  // ---- BYOK 测试连接：用请求头带来的 Key 调一次 /models；不落库不写日志 ----
+  // ---- BYOK 测试连接：用请求头带来的 Base URL + Key 调一次 /models；不落库不写日志 ----
   app.post('/api/settings/byok/test', async (request) => {
     if (!limiter.allow(request.ip)) throw new HttpError(429, 'RATE_LIMITED', '操作太频繁，请稍后再试');
-    const headers = request.headers;
-    const { providerConfig, model, apiKey } = requireByokInputs(
-      {
-        byokProvider: headerStr(headers, 'x-byok-provider'),
-        byokModel: headerStr(headers, 'x-byok-model'),
-        byokKey: headerStr(headers, 'x-byok-key'),
-      },
-      config,
-    );
-    const provider = buildByokProvider(providerConfig, apiKey, model);
+    const { baseUrl, model, apiKey } = requireByokInputs(readModelHeaders(request.headers), config);
+    await assertByokTargetResolvesPublic(baseUrl);
+    const provider = buildByokProvider(baseUrl, apiKey, model);
     const started = Date.now();
     try {
       const models = await provider.listModels();

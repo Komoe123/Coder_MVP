@@ -16,6 +16,7 @@ import {
   removeByokEntry,
   saveGitConfig,
   setActiveByok,
+  validateBaseUrlInput,
   type ByokEntry,
 } from '../../lib/settings';
 
@@ -34,13 +35,13 @@ export default function Settings() {
   const [boot, setBoot] = useState<SessionBootstrapResponse | null>(null);
   const [bootErr, setBootErr] = useState<string | null>(null);
 
-  // ---- BYOK 列表（可配置多个服务商 / 多个 Key，MVP 必填）----
+  // ---- BYOK 列表（可配置多个 Base URL / 模型 / Key，MVP 必填）----
   const [entries, setEntries] = useState<ByokEntry[]>(() => listByokEntries());
   const [activeId, setActiveId] = useState<string | null>(() => getActiveByok()?.id ?? null);
 
-  // ---- 新增 BYOK 表单 ----
+  // ---- 新增 BYOK 表单（Base URL 手填，无服务商下拉）----
   const [name, setName] = useState('');
-  const [providerId, setProviderId] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
   const [byokKey, setByokKey] = useState('');
   const [byokModel, setByokModel] = useState('');
   const [byokMsg, setByokMsg] = useState<Msg>(null);
@@ -60,9 +61,7 @@ export default function Settings() {
     api
       .bootstrapSession()
       .then((r) => {
-        if (cancelled) return;
-        setBoot(r);
-        setProviderId((cur) => (r.byokProviders.some((p) => p.id === cur) ? cur : (r.byokProviders[0]?.id ?? '')));
+        if (!cancelled) setBoot(r);
       })
       .catch((err: unknown) => {
         if (!cancelled) setBootErr(err instanceof ApiRequestError ? err.message : '加载失败');
@@ -72,26 +71,35 @@ export default function Settings() {
     };
   }, []);
 
-  function providerLabel(id: string): string {
-    return boot?.byokProviders.find((p) => p.id === id)?.label ?? id;
-  }
+  const allowedHosts = boot?.byokAllowedHosts ?? [];
 
   function refreshByok(): void {
     setEntries(listByokEntries());
     setActiveId(getActiveByok()?.id ?? null);
   }
 
+  function checkForm(): string | null {
+    const v = validateBaseUrlInput(baseUrl, allowedHosts);
+    if (!v.ok) return v.message;
+    if (!byokModel.trim()) return '请填写模型名称（例如 deepseek-chat / gpt-4o-mini）';
+    if (!byokKey.trim()) return '请填写 API Key';
+    return null;
+  }
+
   // ---------------- BYOK ----------------
   async function handleByokTest(): Promise<void> {
-    if (!providerId || !byokModel.trim() || !byokKey.trim()) {
-      setByokMsg({ kind: 'err', text: '请先填完服务商、模型名与 API Key' });
+    const invalid = checkForm();
+    if (invalid) {
+      setByokMsg({ kind: 'err', text: invalid });
       return;
     }
+    const v = validateBaseUrlInput(baseUrl, allowedHosts);
+    if (!v.ok) return;
     setByokBusy('test');
     setByokMsg(null);
     try {
-      const r = await api.byokTest(buildByokTestHeaders(providerId, byokModel.trim(), byokKey.trim()));
-      setByokMsg({ kind: 'ok', text: `连接成功 · 延迟 ${r.latencyMs}ms · 服务商返回 ${r.modelCount} 个模型` });
+      const r = await api.byokTest(buildByokTestHeaders(v.baseUrl, byokModel, byokKey));
+      setByokMsg({ kind: 'ok', text: `连接成功 · 延迟 ${r.latencyMs}ms · 接口返回 ${r.modelCount} 个模型` });
     } catch (err) {
       setByokMsg({ kind: 'err', text: err instanceof ApiRequestError ? `${err.message}（${err.code}）` : '连接测试失败' });
     } finally {
@@ -100,18 +108,21 @@ export default function Settings() {
   }
 
   function handleByokAdd(): void {
-    if (!providerId || !byokModel.trim() || !byokKey.trim()) {
-      setByokMsg({ kind: 'err', text: '请先填完服务商、模型名与 API Key' });
+    const invalid = checkForm();
+    if (invalid) {
+      setByokMsg({ kind: 'err', text: invalid });
       return;
     }
-    const entry = addByokEntry({ name, providerId, model: byokModel.trim(), apiKey: byokKey.trim() });
+    const v = validateBaseUrlInput(baseUrl, allowedHosts);
+    if (!v.ok) return;
+    const entry = addByokEntry({ name, baseUrl: v.baseUrl, model: byokModel, apiKey: byokKey });
     refreshByok();
     setName('');
     setByokKey('');
     setByokModel('');
     setByokMsg({
       kind: 'ok',
-      text: `已添加「${entryLabel(entry, providerLabel(entry.providerId))}」并设为当前使用：Key 只保存在当前浏览器，不会写入服务器数据库或日志。`,
+      text: `已添加「${entryLabel(entry)}」并设为当前使用：Key 只保存在当前浏览器，不会写入服务器数据库或日志。`,
     });
   }
 
@@ -127,7 +138,7 @@ export default function Settings() {
     setByokMsg({
       kind: 'ok',
       text: target
-        ? `已删除「${entryLabel(target, providerLabel(target.providerId))}」的本机配置${listByokEntries().length === 0 ? '；当前没有任何可用 Key，需要重新添加才能生成' : ''}`
+        ? `已删除「${entryLabel(target)}」的本机配置${listByokEntries().length === 0 ? '；当前没有任何可用 Key，需要重新添加才能生成' : ''}`
         : '已删除本机配置',
     });
   }
@@ -193,16 +204,11 @@ export default function Settings() {
         </div>
         <p className="mt-1 text-xs leading-relaxed text-slate-500">
           本 MVP <b>不提供平台额度</b>：必须填写你自己的 OpenAI 兼容服务商 API Key 才能生成，调用费用由对应服务商账户承担。
-          可以添加多份配置（不同服务商或同一服务商不同 Key / 模型），在工作台顶部随时切换当前使用哪一个。
+          可以添加多份配置（不同 Base URL / 模型 / Key），在工作台顶部随时切换当前使用哪一个。
           Key 只保存在本浏览器，生成时由服务端内存直接转发给所选服务商，不落库、不写日志。
         </p>
 
         {bootErr ? <p className="mt-2 text-xs text-red-600">{bootErr}</p> : null}
-        {boot && boot.byokProviders.length === 0 ? (
-          <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
-            服务端尚未配置可用的模型服务商白名单（BYOK_ALLOWED_HOSTS），请联系部署者配置。
-          </p>
-        ) : null}
 
         {/* 已配置列表 */}
         {entries.length > 0 ? (
@@ -218,13 +224,13 @@ export default function Settings() {
                 >
                   <div className="min-w-0">
                     <p className="font-medium text-slate-800">
-                      {entryLabel(e, providerLabel(e.providerId))}
+                      {entryLabel(e)}
                       {isActive ? (
                         <span className="ml-1.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-700">当前使用</span>
                       ) : null}
                     </p>
                     <p className="mt-0.5 text-slate-500">
-                      {providerLabel(e.providerId)} · <span className="font-mono">{e.model}</span> · Key{' '}
+                      <span className="font-mono">{e.baseUrl}</span> · <span className="font-mono">{e.model}</span> · Key{' '}
                       <span className="font-mono">{maskKey(e.apiKey)}</span>
                     </p>
                   </div>
@@ -270,22 +276,6 @@ export default function Settings() {
               />
             </label>
             <label className="text-xs text-slate-600">
-              服务商
-              <select
-                value={providerId}
-                onChange={(e) => setProviderId(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-800"
-              >
-                {boot && boot.byokProviders.length === 0 ? <option value="">（未配置白名单）</option> : null}
-                {!boot && !bootErr ? <option value="">加载中…</option> : null}
-                {(boot?.byokProviders ?? []).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-xs text-slate-600">
               模型名称
               <input
                 value={byokModel}
@@ -294,7 +284,18 @@ export default function Settings() {
                 className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-2 text-sm text-slate-800 outline-none focus:border-slate-400"
               />
             </label>
-            <label className="text-xs text-slate-600">
+            <label className="text-xs text-slate-600 sm:col-span-2">
+              Base URL（必填，OpenAI 兼容接口地址，通常以 <span className="font-mono">/v1</span> 结尾）
+              <input
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="例如 https://api.deepseek.com/v1"
+                autoComplete="off"
+                spellCheck={false}
+                className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-2 font-mono text-sm text-slate-800 outline-none focus:border-slate-400"
+              />
+            </label>
+            <label className="text-xs text-slate-600 sm:col-span-2">
               API Key（必填，只存本机，不落库）
               <input
                 type="password"
@@ -306,6 +307,22 @@ export default function Settings() {
               />
             </label>
           </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
+            必须使用 https 域名；服务端只允许访问白名单内的接口域名
+            {boot ? (
+              allowedHosts.length > 0 && allowedHosts[0] !== '*' ? (
+                <>
+                  ：<span className="font-mono text-slate-500">{allowedHosts.join('、')}</span>
+                </>
+              ) : (
+                '（当前放开了任意公网 https 域名）'
+              )
+            ) : !bootErr ? (
+              '，加载中…'
+            ) : null}
+            。常见地址：DeepSeek <span className="font-mono">https://api.deepseek.com/v1</span>、OpenAI{' '}
+            <span className="font-mono">https://api.openai.com/v1</span>、硅基流动 <span className="font-mono">https://api.siliconflow.cn/v1</span>。
+          </p>
           <div className="mt-3 flex flex-wrap gap-2 text-xs">
             <button type="button" onClick={() => void handleByokTest()} disabled={byokBusy !== null} className="rounded-lg border border-slate-200 px-3 py-1.5 text-slate-700 hover:bg-slate-50 disabled:opacity-50">
               {byokBusy === 'test' ? '测试中…' : '测试连接'}

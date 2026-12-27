@@ -3,6 +3,7 @@ export const APP_VERSION = '0.1.0';
 export const ERROR_CODES = [
   'ACCESS_CODE_REQUIRED',
   'API_KEY_REQUIRED',
+  'BASE_URL_NOT_ALLOWED',
   'RUN_IN_PROGRESS',
   'RATE_LIMITED',
   'PROVIDER_AUTH_FAILED',
@@ -74,17 +75,13 @@ export interface ProjectListResponse {
   data: Project[];
 }
 
-export interface ByokProviderInfo {
-  id: string;
-  label: string;
-}
-
-/** 会话引导信息：MVP 不设平台额度，模型调用一律使用访客自带 API Key */
+/** 会话引导信息：MVP 不设平台额度，模型调用一律使用访客自带 API Key 与手填 Base URL */
 export interface SessionBootstrapResponse {
   ok: boolean;
   accessRequired: boolean;
   byokRequired: true;
-  byokProviders: ByokProviderInfo[];
+  /** 服务端允许用户填写的 Base URL 域名白名单（用于界面提示与前端预校验） */
+  byokAllowedHosts: string[];
 }
 
 export interface BuildSpec {

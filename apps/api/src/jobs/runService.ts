@@ -134,7 +134,7 @@ export class RunService {
         kind: 'initial',
         status: 'queued',
         keySource: model.keySource,
-        provider: model.providerId,
+        provider: model.providerHost,
         model: model.model,
       })
       .returning();
@@ -161,7 +161,7 @@ export class RunService {
         kind: 'iterate',
         status: 'queued',
         keySource: model.keySource,
-        provider: model.providerId,
+        provider: model.providerHost,
         model: model.model,
         instruction,
       })

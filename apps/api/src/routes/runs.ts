@@ -8,7 +8,7 @@ import { HttpError, badRequest, notFound } from '../lib/errors.js';
 import { TRIAL_COOKIE, TRIAL_COOKIE_MAX_AGE, expectedTrialToken, isAccessGranted, verifyAccessCode } from '../lib/access.js';
 import { SlidingWindowLimiter } from '../lib/rateLimit.js';
 import { isSecureBaseUrl } from '../lib/session.js';
-import { resolveActiveModel, readModelHeaders } from '../lib/modelResolver.js';
+import { assertByokTargetResolvesPublic, resolveActiveModel, readModelHeaders } from '../lib/modelResolver.js';
 import type { RunService } from '../jobs/runService.js';
 
 export interface RunsRouteDeps {
@@ -45,8 +45,10 @@ async function precheckRun(
     throw new HttpError(403, 'ACCESS_CODE_REQUIRED', '请输入试用访问码');
   }
 
-  // 必须先有用户自己的 API Key：未配置直接 400 API_KEY_REQUIRED，不进入排队
+  // 必须先有用户自己的 API Key + 合法 Base URL：未配置直接 400 API_KEY_REQUIRED，不进入排队
   const model = resolveActiveModel(readModelHeaders(request.headers), config);
+  // 防 SSRF：白名单域名也不能指向内网 / 云元数据地址
+  await assertByokTargetResolvesPublic(model.baseUrl);
 
   if (!limiter.allow(request.ip)) {
     throw new HttpError(429, 'RATE_LIMITED', '操作太频繁，请稍后再试');

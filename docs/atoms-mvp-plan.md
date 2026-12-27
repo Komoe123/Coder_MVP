@@ -7,6 +7,7 @@
 > v0.5 变更：新增「源码提交到 Git」—— 任一版本可一键提交并推送到用户指定的 Git 仓库（HTTPS + PAT，兼容 GitHub / GitLab / Gitee / 自建 Gitea），一次版本一个 commit，token 不落库不写日志；API 运行镜像已在 T1 预装 git；新增 M0-T12、`git_pushes` 表、`/api/projects/:id/git/push` 与 `GIT_ALLOWED_HOSTS` 白名单。
 > v0.4 变更（相对 v0.3）：部署形态改为**自有云服务器**（Docker Compose：Caddy + Node API + PostgreSQL），补上真正的后端——服务端生成编排、可恢复的 SSE 事件流、服务端访客会话与归属校验、平台模型 Key 放服务端环境变量、BYOK 经服务端透传（白名单防 SSRF）、服务端配额限流、每日备份。保留 v0.2/v0.3 的产品决策：不做登录账号、支持自带 API Key、生成物为多文件静态 Web 应用。
 > **v0.7 生效范围**：本文档 §1–§14 中残留的「平台额度 / 平台模型 / `PLATFORM_*` / 每日次数 / 全局熔断 / `QUOTA_EXCEEDED`」等表述均为 v0.6 及以前的历史设计，**已作废**；现状一律以 v0.7 变更说明、§5.4 与 ADR-006 为准（仅 BYOK 必填、可配置多份 Key 并切换、不设平台额度、不设每日次数与全局熔断）。
+> **v0.7.1 修订（需求变更，替代「服务商下拉」）**：设置页**不再提供服务商下拉**，改为用户**手填 Base URL**（OpenAI 兼容接口地址，如 `https://api.deepseek.com/v1`）；请求头由 `X-Byok-Provider` 改为 `X-Byok-Base-Url`；`BYOK_ALLOWED_HOSTS` 改为**允许填写的接口域名白名单**（逗号分隔，支持 `*.example.com` / `*`，仍兼容旧版 JSON 数组）；新增错误码 `BASE_URL_NOT_ALLOWED`；`/api/session/bootstrap` 返回 `byokAllowedHosts[]` 取代 `byokProviders[]`；本机存储升级为 `atoms.byok.v3`（旧 v1/v2 自动迁移）；SSRF 防护加强：仅 https、禁 IP / 账号密码 / 查询串、域名命中白名单、出站前 DNS 解析必须为公网地址、请求禁止跟随重定向。
 
 ---
 
@@ -199,21 +200,22 @@
 
 **定位与默认**
 - MVP **不设平台额度、不持有平台模型 Key**：任何生成 / 迭代都必须携带用户自己的 API Key；未配置时前端直接引导到 `/settings`，后端返回 `400 API_KEY_REQUIRED`。
-- 一个浏览器可保存**多份**配置，每条 = `{ id, name?, providerId, model, apiKey, updatedAt }`；存本机 `localStorage`（`atoms.byok.v2 = { activeId, entries[] }`，旧版单 Key 的 `atoms.byok.v1` 读取时自动迁移为一条）。
+- 一个浏览器可保存**多份**配置，每条 = `{ id, name?, baseUrl, model, apiKey, updatedAt }`；存本机 `localStorage`（`atoms.byok.v3 = { activeId, entries[] }`，旧版 `atoms.byok.v2`（服务商下拉）与 `atoms.byok.v1`（单 Key）读取时按内置映射自动迁移为 `baseUrl`）。
 - 设置页可：添加一份（测试连接 → 添加并设为当前）、把任意一条设为当前、删除一条；工作台顶部有「本次使用模型」下拉框，可随时切换当前使用哪一份（生成中禁用切换）。
-- 历史记录保留 `key_source`（MVP 固定 `byok`）与 `provider`，便于统计每次生成用的是哪家服务商 / 哪个模型。
+- 历史记录保留 `key_source`（MVP 固定 `byok`）与 `provider`（填该次使用的 Base URL 主机名，如 `api.deepseek.com`），便于统计每次生成用的是哪家接口 / 哪个模型。
 
-**设置页 `/settings` — 模型接入表单（可多条）**
-- 已配置列表：每条显示 显示名 · 服务商 · 模型 · 脱敏 Key（前 3 后 4），带「当前使用」标记与 [设为当前] / [删除]。
-- 新增表单：`显示名称`（选填，默认「服务商 · 模型」）、`服务商`（**服务端白名单内**的 OpenAI 兼容服务商，由 `BYOK_ALLOWED_HOSTS` 配置）、`模型名称`（必填，手填）、`API Key`（必填，`type=password`）。
-- `[测试连接]`：服务端用表单里的 Key 代调该服务商 `GET /models`（失败分类：Key 无效、限流、余额不足、服务商不可达）。
+**设置页 `/settings` — 模型接入表单（可多条，手填 Base URL，无服务商下拉）**
+- 已配置列表：每条显示 显示名 · Base URL · 模型 · 脱敏 Key（前 3 后 4），带「当前使用」标记与 [设为当前] / [删除]。
+- 新增表单：`显示名称`（选填，默认「域名 · 模型」）、`Base URL`（必填，手填完整 OpenAI 兼容接口地址，如 `https://api.deepseek.com/v1`，前端自动补 `https://` 并预校验）、`模型名称`（必填，手填）、`API Key`（必填，`type=password`）。
+- 表单下方展示服务端允许的域名列表（来自 `/api/session/bootstrap` 的 `byokAllowedHosts`）。
+- `[测试连接]`：服务端用表单里的 Base URL + Key 代调 `GET {baseUrl}/models`（失败分类：Key 无效、限流、余额不足、地址不可达、404 路径不对）。
 - `[添加并设为当前]`：写入本机列表并把新条目设为当前；允许未测试直接保存。
 
 **Key 的流转与边界（硬规则）**
 1. 浏览器 `localStorage` 是 Key 的唯一持久化位置；**服务端不落库、不写文件、不进日志 / 埋点 / 错误上报 / prompt / 导出 ZIP / 发布快照**。
-2. 每次 run 由浏览器在发起请求时通过请求头（`X-Byok-Provider` / `X-Byok-Model` / `X-Byok-Key`）携带，服务端只在**该次 run 的内存**中使用，run 结束即丢弃；SSE 重连不重发 Key（若服务重启导致 `awaiting_confirm` 阶段的 run 丢失内存模型，确认时会返回 `API_KEY_REQUIRED`，需重新生成方案）。
+2. 每次 run 由浏览器在发起请求时通过请求头（`X-Byok-Base-Url` / `X-Byok-Model` / `X-Byok-Key`）携带，服务端只在**该次 run 的内存**中使用，run 结束即丢弃；SSE 重连不重发 Key（若服务重启导致 `awaiting_confirm` 阶段的 run 丢失内存模型，确认时会返回 `API_KEY_REQUIRED`，需重新生成方案）。
 3. 接口层统一脱敏：pino `redact` 屏蔽 `req.headers["x-byok-key"]`、`authorization`；错误体回显先过脱敏再展示。
-4. 服务端只允许向白名单主机发起请求：https、禁止任意 Base URL（服务商由管理员在 `BYOK_ALLOWED_HOSTS` 预设）。
+4. 服务端只允许向白名单主机发起请求：Base URL 必须 `https`、不能是 IP / 带账号密码 / 带查询串、域名须命中 `BYOK_ALLOWED_HOSTS`（逗号分隔域名，支持 `*.example.com` 与 `*`）、出站前 DNS 解析结果不能是内网 / 环回 / 元数据 IP、请求禁止跟随 30x 重定向。
 5. 前端：设置页与工作台不加载第三方脚本；全站 CSP 禁内联脚本。
 6. 文案明示：「Key 只保存在本浏览器，清除浏览器数据或换设备需重填；建议使用设置了消费上限的 Key；共用电脑用完请删除」。不承诺「关页任务不中断」（Key 不留存服务端，重启后需重新发起）。
 
@@ -728,7 +730,7 @@ atoms-mvp/
 | 4 | 平台模型额度被刷 / 成本失控 | 中 | 高 | 访问码 + 每访客每日限额 + 每 IP 限流 + **全局每日熔断** + 单次 `max_tokens` / 文件体积上限 + 并发槽；`generation_runs` 日对账 + 预算告警 |
 | 5 | 生成代码 XSS 或窃取平台 Cookie / 本机 Key | 中 | 高 | 预览无同源 sandbox；发布页 CSP `sandbox` 不透明源；生成物不接触平台 DOM / Cookie / 父页 localStorage；导出白名单 |
 | 6 | Prompt injection（用户输入或生成文件内指令） | 中 | 中 | 输入数据分隔；系统提示声明文件内容仅为待改数据；模型无工具调用与执行权限 |
-| 7 | **服务端 SSRF**：BYOK 的 Base URL 被利用打内网 / 元数据地址 | 中 | 高 | 不提供任意 Base URL；只允许 `BYOK_ALLOWED_HOSTS` 白名单；校验 https、禁止内网 / 环回 / 元数据 IP 段、禁止重定向出白名单；出站请求超时限制 |
+| 7 | **服务端 SSRF**：BYOK 的 Base URL 被利用打内网 / 元数据地址 | 中 | 高 | Base URL 由用户手填但受白名单约束：仅 https、禁止 IP / 账号密码 / 查询串、域名须命中 `BYOK_ALLOWED_HOSTS`（默认精确域名列表，慎用 `*`）；出站前 DNS 解析结果不得为内网 / 环回 / 元数据 IP；出站请求 `redirect: 'error'` 禁止跟随重定向；出站请求超时限制 |
 | 8 | 单机故障 / 数据丢失（宕机、误删、磁盘坏） | 中 | 高 | `/healthz` 外部监控告警；每日异地 `pg_dump` + 恢复演练；关键操作软删除 / 二次确认；镜像 tag 回滚；服务器快照 |
 | 9 | 服务器被入侵 / 依赖漏洞 | 低 | 高 | 防火墙最小开放 + SSH 密钥；容器非 root 运行；依赖锁定与定期审计；系统与镜像定期更新；数据库不出内网；`.env` 权限 600 不入 Git |
 | 10 | 无账号：换设备 / 清 Cookie 后项目丢失、无法找回 | 中 | 低 | 空状态与设置页明确说明；导出 ZIP 作为用户侧备份手段；M2 登录回归后提供跨设备（`visitor_id` 可映射账号） |
@@ -841,7 +843,7 @@ atoms-mvp/
 ### ADR-004 用户自带 API Key：浏览器保存、服务端透传、白名单主机
 - **背景**：需求要求「用户可自定义 API_KEY」；已有自有服务器，可经服务端转发以解决浏览器 CORS 问题，但要防 SSRF 与泄露。
 - **备选**：A. Key 加密存服务端 DB（多一层托管责任与合规）；B. 仅浏览器直连（受 CORS 限制）；C. 浏览器 localStorage 保存 + 每次请求头透传、服务端仅内存使用 + 服务商白名单（本决策）。
-- **决策**：选 C。不提供任意 Base URL，只允许管理员配置的 `BYOK_ALLOWED_HOSTS`；Key 不落库、不写日志、不进 prompt / 导出包；`generation_runs` 只记 `key_source` 与 `provider`；平台配额与熔断只统计 `key_source='platform'`。仅平台模式承诺关页不中断。
+- **决策**：选 C。Base URL 由用户在设置页手填，但域名必须在管理员配置的 `BYOK_ALLOWED_HOSTS` 白名单内（仅 https、禁内网 / 元数据地址、禁重定向）；Key 不落库、不写日志、不进 prompt / 导出包；`generation_runs` 只记 `key_source` 与 `provider`（Base URL 主机名）。
 - **后果**：解决 CORS、Key 持久化仍在用户手里；代价是服务端短暂经手 Key（靠内存 + 脱敏 + 白名单约束）、仅支持 OpenAI 兼容协议。
 - **重评触发**：需要支持原生 Anthropic / Gemini 协议、团队共享 Key 或跨设备同步 Key → 再评估加密托管（A）。
 

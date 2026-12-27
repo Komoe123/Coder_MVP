@@ -142,7 +142,7 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 |---|---|
 | `pnpm build` | 依次构建 shared → api → web |
 | `pnpm typecheck` | 全仓 TypeScript 类型检查 |
-| `pnpm test` | 运行全部单测（api 目前 33 个：配置 9 + 引擎/发布/Git/模型解析 6 + 探活与错误处理 6 + 会话与项目 12） |
+| `pnpm test` | 运行全部单测（api 目前 44 个：配置 13 + Base URL/SSRF 7 + 引擎/发布/Git 6 + 探活与错误处理 6 + 会话与项目 12） |
 | `pnpm dev` | 本机并行启动 api(:3000) + web(:5173)（热更新） |
 | `pnpm db:generate` | 改了 `apps/api/src/db/schema.ts` 后生成迁移 SQL 到 `apps/api/drizzle/` |
 | `pnpm db:migrate` | 对 `.env` 里的 `DATABASE_URL` 执行迁移（容器内由 entrypoint 自动执行） |
@@ -159,7 +159,7 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 全部变量与默认值见 `.env.example`：
 
 1. **必填**：`POSTGRES_PASSWORD`、`DATABASE_URL`、`SESSION_SECRET`、`APP_BASE_URL`、`BYOK_ALLOWED_HOSTS`
-2. **模型接入（v0.7）**：只有 `BYOK_ALLOWED_HOSTS`（允许用户选择的 OpenAI 兼容服务商白名单，启动必填、至少一个）。**没有 `PLATFORM_*` 平台模型变量、没有每日次数 / 全局熔断变量** —— 平台不承担模型费用。
+2. **模型接入（v0.7 / 后续修订）**：只有 `BYOK_ALLOWED_HOSTS`（允许用户**在设置页手填 Base URL** 的域名白名单，逗号分隔，启动必填、至少一个；支持 `*.example.com` 与 `*`；另兼作 SSRF 防线：仅 https、禁内网/环回/元数据 IP、禁重定向）。**没有 `PLATFORM_*` 平台模型变量、没有每日次数 / 全局熔断变量** —— 平台不承担模型费用。
 3. **Git 集成**：`GIT_ALLOWED_HOSTS`（默认 `github.com`）、`GIT_REPO_PREFIX`、`GIT_DEFAULT_VISIBILITY`、`GIT_COMMIT_AUTHOR`
 4. **并发 / 限流 / 准入**：`MAX_CONCURRENT_RUNS`、`IP_HOURLY_RATE_LIMIT`、`TRIAL_ACCESS_CODE`（可选）
 
@@ -181,17 +181,17 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /healthz` | 存活 + 数据库连通（异常返回 503） |
-| `POST /api/session/bootstrap` | 确保访客 Cookie（`vsid`，HttpOnly / SameSite=Lax，库里只存 sha256）；返回 `{ ok, accessRequired, byokRequired: true, byokProviders[] }` |
+| `POST /api/session/bootstrap` | 确保访客 Cookie（`vsid`，HttpOnly / SameSite=Lax，库里只存 sha256）；返回 `{ ok, accessRequired, byokRequired: true, byokAllowedHosts[] }` |
 | `POST /api/access-code` | 提交试用访问码（开启 `TRIAL_ACCESS_CODE` 时） |
 | `GET/POST /api/projects`、`GET/PATCH/DELETE /api/projects/:id` | 项目 CRUD；归属校验失败一律 404 |
-| `POST /api/projects/:id/spec` | 发起首轮方案（**必须带 `X-Byok-Provider / X-Byok-Model / X-Byok-Key`**，缺失返回 `400 API_KEY_REQUIRED`）；停在 `awaiting_confirm` |
+| `POST /api/projects/:id/spec` | 发起首轮方案（**必须带 `X-Byok-Base-Url / X-Byok-Model / X-Byok-Key`**，缺失返回 `400 API_KEY_REQUIRED`；Base URL 非法/不在白名单/指向内网返回 `400 BASE_URL_NOT_ALLOWED`）；停在 `awaiting_confirm` |
 | `POST /api/runs/:id/confirm` · `cancel` · `GET /api/runs/:id` | 确认方案继续构建 / 取消 / 查询 run |
 | `GET /api/runs/:id/events?after_seq=` | SSE 事件流（回放 + 实时 + 心跳；支持断线续看） |
 | `GET /api/projects/:id/runs/latest` | 项目最新 run |
 | `POST /api/projects/:id/iterate` | 对话迭代（同样必带 `X-Byok-*` 头） |
 | `GET /api/projects/:id/versions` · `versions/current` · `POST /api/projects/:id/rollback` | 版本列表 / 当前版本 / 回滚 |
 | `POST/DELETE /api/projects/:id/publish`、`GET /p/:slug` | 发布 / 取消发布 / 公开只读发布页（CSP sandbox） |
-| `POST /api/settings/byok/test` | BYOK 测试连接（`X-Byok-*` 头，不落库） |
+| `POST /api/settings/byok/test` | BYOK 测试连接（`X-Byok-Base-Url / X-Byok-Model / X-Byok-Key` 头，不落库；同样做白名单 + SSRF 校验） |
 | `POST /api/settings/git/test` · `POST /api/projects/:id/git/push` | 内置 `git_mcp` 测试连接 / 自动建仓（或复用）并推送源码（`X-Git-*` 头，不落库） |
 
 ## 范围边界

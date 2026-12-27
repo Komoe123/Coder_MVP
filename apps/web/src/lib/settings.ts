@@ -1,11 +1,12 @@
 import type { GitIntegrationConfig } from '@atoms/shared';
 
-/** 一条 BYOK 配置：服务商 + 模型 + API Key（Key 只存在浏览器本机） */
+/** 一条 BYOK 配置：Base URL + 模型 + API Key（Key 只存在浏览器本机） */
 export interface ByokEntry {
   id: string;
-  /** 显示名，如「DeepSeek 主力」；留空则用「服务商 · 模型」 */
+  /** 显示名，如「DeepSeek 主力」；留空则用「域名 · 模型」 */
   name: string;
-  providerId: string;
+  /** 手填的 OpenAI 兼容接口地址，例如 https://api.deepseek.com/v1 */
+  baseUrl: string;
   model: string;
   apiKey: string;
   updatedAt: string;
@@ -16,9 +17,19 @@ interface ByokStore {
   entries: ByokEntry[];
 }
 
-const BYOK_KEY = 'atoms.byok.v2';
-const BYOK_LEGACY_KEY = 'atoms.byok.v1';
+const BYOK_KEY = 'atoms.byok.v3';
+const BYOK_LEGACY_V2 = 'atoms.byok.v2';
+const BYOK_LEGACY_V1 = 'atoms.byok.v1';
 const GIT_KEY = 'atoms.git.v1';
+
+/** 旧版（下拉选服务商）的 providerId → 默认 Base URL，用于自动迁移本机已保存的配置 */
+const LEGACY_PROVIDER_BASE_URLS: Record<string, string> = {
+  deepseek: 'https://api.deepseek.com/v1',
+  openai: 'https://api.openai.com/v1',
+  openrouter: 'https://openrouter.ai/api/v1',
+  siliconflow: 'https://api.siliconflow.cn/v1',
+  moonshot: 'https://api.moonshot.cn/v1',
+};
 
 function safeGet(key: string): string | null {
   try {
@@ -53,18 +64,88 @@ function newId(): string {
   return `byok_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/** 规范化 Base URL：去首尾空格、补 https://、去掉末尾斜杠 */
+export function normalizeBaseUrl(raw: string): string {
+  let v = raw.trim();
+  if (!v) return '';
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) v = `https://${v}`;
+  return v.replace(/\/+$/, '');
+}
+
+/** 取 Base URL 的主机名（展示用），解析失败返回空串 */
+export function baseUrlHost(baseUrl: string): string {
+  try {
+    return new URL(normalizeBaseUrl(baseUrl)).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/** 前端预校验：与后端 validateByokBaseUrl 同口径，提交前先给出可读提示 */
+export function validateBaseUrlInput(
+  raw: string,
+  allowedHosts: readonly string[],
+): { ok: true; baseUrl: string } | { ok: false; message: string } {
+  const baseUrl = normalizeBaseUrl(raw);
+  if (!baseUrl) return { ok: false, message: '请填写 Base URL，例如 https://api.deepseek.com/v1' };
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    return { ok: false, message: 'Base URL 格式不正确，应为 https://域名/路径' };
+  }
+  if (url.protocol !== 'https:') return { ok: false, message: 'Base URL 必须以 https:// 开头' };
+  if (url.username || url.password) return { ok: false, message: 'Base URL 不能包含账号或密码' };
+  if (url.search || url.hash) return { ok: false, message: 'Base URL 不能带查询参数或 # 锚点' };
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (!host) return { ok: false, message: 'Base URL 缺少域名' };
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) {
+    return { ok: false, message: 'Base URL 不能直接使用 IP 地址，请填写域名' };
+  }
+  if (allowedHosts.length > 0 && !isHostAllowed(host, allowedHosts)) {
+    return { ok: false, message: `域名 ${host} 不在平台允许的列表内（联系部署者加入 BYOK_ALLOWED_HOSTS）` };
+  }
+  return { ok: true, baseUrl: `${url.origin}${url.pathname.replace(/\/+$/, '')}` };
+}
+
+/** 与后端 isHostAllowed 一致：精确域名 / *.example.com / * */
+export function isHostAllowed(host: string, allowed: readonly string[]): boolean {
+  const h = host.toLowerCase();
+  return allowed.some((ruleRaw) => {
+    const rule = ruleRaw.trim().toLowerCase();
+    if (!rule) return false;
+    if (rule === '*') return true;
+    if (rule.startsWith('*.')) {
+      const suffix = rule.slice(2);
+      return h === suffix || h.endsWith(`.${suffix}`);
+    }
+    return h === rule;
+  });
+}
+
 function isEntry(v: unknown): v is ByokEntry {
   if (!v || typeof v !== 'object') return false;
   const e = v as Record<string, unknown>;
   return (
     typeof e.id === 'string' &&
-    typeof e.providerId === 'string' &&
+    typeof e.baseUrl === 'string' &&
     typeof e.apiKey === 'string' &&
     typeof e.model === 'string' &&
-    e.providerId.length > 0 &&
+    e.baseUrl.length > 0 &&
     e.apiKey.length > 0 &&
     e.model.length > 0
   );
+}
+
+function sanitizeEntry(e: ByokEntry): ByokEntry {
+  return {
+    id: e.id,
+    name: typeof e.name === 'string' ? e.name : '',
+    baseUrl: normalizeBaseUrl(e.baseUrl),
+    model: e.model.trim(),
+    apiKey: e.apiKey.trim(),
+    updatedAt: typeof e.updatedAt === 'string' && e.updatedAt ? e.updatedAt : new Date().toISOString(),
+  };
 }
 
 function readStore(): ByokStore {
@@ -72,7 +153,7 @@ function readStore(): ByokStore {
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as Partial<ByokStore>;
-      const entries = Array.isArray(parsed.entries) ? parsed.entries.filter(isEntry) : [];
+      const entries = Array.isArray(parsed.entries) ? parsed.entries.filter(isEntry).map(sanitizeEntry) : [];
       const activeId =
         typeof parsed.activeId === 'string' && entries.some((e) => e.id === parsed.activeId)
           ? parsed.activeId
@@ -82,27 +163,68 @@ function readStore(): ByokStore {
       /* fall through to legacy */
     }
   }
-  // 从旧版单 Key 配置（atoms.byok.v1）自动迁移一次
-  const legacyRaw = safeGet(BYOK_LEGACY_KEY);
-  if (legacyRaw) {
+  // 旧版 v2（服务商下拉 + 多个 Key）自动迁移：按内置映射补出 Base URL
+  const v2Raw = safeGet(BYOK_LEGACY_V2);
+  if (v2Raw) {
     try {
-      const old = JSON.parse(legacyRaw) as Partial<ByokEntry>;
-      if (typeof old.providerId === 'string' && typeof old.apiKey === 'string' && typeof old.model === 'string' && old.apiKey) {
-        const entry: ByokEntry = {
-          id: newId(),
-          name: '',
-          providerId: old.providerId,
-          model: old.model,
-          apiKey: old.apiKey,
-          updatedAt: typeof old.updatedAt === 'string' ? old.updatedAt : new Date().toISOString(),
-        };
-        const store: ByokStore = { activeId: entry.id, entries: [entry] };
+      const old = JSON.parse(v2Raw) as { activeId?: string | null; entries?: Array<Partial<ByokEntry> & { providerId?: string }> };
+      const entries: ByokEntry[] = [];
+      for (const item of Array.isArray(old.entries) ? old.entries : []) {
+        if (!item || typeof item.apiKey !== 'string' || !item.apiKey || typeof item.model !== 'string' || !item.model) continue;
+        const baseUrl =
+          typeof item.baseUrl === 'string' && item.baseUrl
+            ? normalizeBaseUrl(item.baseUrl)
+            : (LEGACY_PROVIDER_BASE_URLS[item.providerId ?? ''] ?? '');
+        if (!baseUrl) continue;
+        entries.push(
+          sanitizeEntry({
+            id: typeof item.id === 'string' && item.id ? item.id : newId(),
+            name: typeof item.name === 'string' ? item.name : '',
+            baseUrl,
+            model: item.model,
+            apiKey: item.apiKey,
+            updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : new Date().toISOString(),
+          }),
+        );
+      }
+      if (entries.length > 0) {
+        const activeId =
+          typeof old.activeId === 'string' && entries.some((e) => e.id === old.activeId) ? old.activeId : (entries[0]?.id ?? null);
+        const store: ByokStore = { activeId, entries };
         writeStore(store);
-        safeRemove(BYOK_LEGACY_KEY);
+        safeRemove(BYOK_LEGACY_V2);
+        safeRemove(BYOK_LEGACY_V1);
         return store;
       }
     } catch {
-      /* ignore legacy */
+      /* ignore legacy v2 */
+    }
+  }
+  // 更早的 v1（单 Key）
+  const v1Raw = safeGet(BYOK_LEGACY_V1);
+  if (v1Raw) {
+    try {
+      const old = JSON.parse(v1Raw) as Partial<ByokEntry> & { providerId?: string };
+      const baseUrl =
+        typeof old.baseUrl === 'string' && old.baseUrl
+          ? normalizeBaseUrl(old.baseUrl)
+          : (LEGACY_PROVIDER_BASE_URLS[old.providerId ?? ''] ?? '');
+      if (baseUrl && typeof old.apiKey === 'string' && old.apiKey && typeof old.model === 'string' && old.model) {
+        const entry = sanitizeEntry({
+          id: newId(),
+          name: '',
+          baseUrl,
+          model: old.model,
+          apiKey: old.apiKey,
+          updatedAt: typeof old.updatedAt === 'string' ? old.updatedAt : new Date().toISOString(),
+        });
+        const store: ByokStore = { activeId: entry.id, entries: [entry] };
+        writeStore(store);
+        safeRemove(BYOK_LEGACY_V1);
+        return store;
+      }
+    } catch {
+      /* ignore legacy v1 */
     }
   }
   return { activeId: null, entries: [] };
@@ -128,12 +250,12 @@ export function setActiveByok(id: string): void {
   writeStore({ ...store, activeId: id });
 }
 
-export function addByokEntry(input: { name?: string; providerId: string; model: string; apiKey: string }): ByokEntry {
+export function addByokEntry(input: { name?: string; baseUrl: string; model: string; apiKey: string }): ByokEntry {
   const store = readStore();
   const entry: ByokEntry = {
     id: newId(),
     name: (input.name ?? '').trim(),
-    providerId: input.providerId,
+    baseUrl: normalizeBaseUrl(input.baseUrl),
     model: input.model.trim(),
     apiKey: input.apiKey.trim(),
     updatedAt: new Date().toISOString(),
@@ -145,7 +267,7 @@ export function addByokEntry(input: { name?: string; providerId: string; model: 
 
 export function updateByokEntry(
   id: string,
-  patch: Partial<Pick<ByokEntry, 'name' | 'providerId' | 'model' | 'apiKey'>>,
+  patch: Partial<Pick<ByokEntry, 'name' | 'baseUrl' | 'model' | 'apiKey'>>,
 ): ByokEntry | null {
   const store = readStore();
   const idx = store.entries.findIndex((e) => e.id === id);
@@ -154,7 +276,7 @@ export function updateByokEntry(
   const next: ByokEntry = {
     ...cur,
     ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
-    ...(patch.providerId !== undefined ? { providerId: patch.providerId } : {}),
+    ...(patch.baseUrl !== undefined ? { baseUrl: normalizeBaseUrl(patch.baseUrl) } : {}),
     ...(patch.model !== undefined ? { model: patch.model.trim() } : {}),
     ...(patch.apiKey !== undefined ? { apiKey: patch.apiKey.trim() } : {}),
     updatedAt: new Date().toISOString(),
@@ -173,7 +295,8 @@ export function removeByokEntry(id: string): void {
 
 export function clearByokConfig(): void {
   safeRemove(BYOK_KEY);
-  safeRemove(BYOK_LEGACY_KEY);
+  safeRemove(BYOK_LEGACY_V2);
+  safeRemove(BYOK_LEGACY_V1);
 }
 
 export function hasByokConfig(): boolean {
@@ -223,10 +346,10 @@ export function maskKey(secret: string): string {
   return `${secret.slice(0, 3)}••••${secret.slice(-4)}`;
 }
 
-/** 条目的展示名：自定义名称优先，否则「服务商 · 模型」 */
-export function entryLabel(entry: ByokEntry, providerLabel?: string): string {
+/** 条目的展示名：自定义名称优先，否则「域名 · 模型」 */
+export function entryLabel(entry: ByokEntry): string {
   if (entry.name) return entry.name;
-  return `${providerLabel ?? entry.providerId} · ${entry.model}`;
+  return `${baseUrlHost(entry.baseUrl) || entry.baseUrl} · ${entry.model}`;
 }
 
 /**
@@ -240,14 +363,14 @@ export function buildModelHeaders(entryId?: string): Record<string, string> | nu
     : (store.entries.find((e) => e.id === store.activeId) ?? store.entries[0] ?? null);
   if (!entry) return null;
   return {
-    'X-Byok-Provider': entry.providerId,
+    'X-Byok-Base-Url': entry.baseUrl,
     'X-Byok-Model': entry.model,
     'X-Byok-Key': entry.apiKey,
   };
 }
 
-export function buildByokTestHeaders(providerId: string, model: string, apiKey: string): Record<string, string> {
-  return { 'X-Byok-Provider': providerId, 'X-Byok-Model': model, 'X-Byok-Key': apiKey };
+export function buildByokTestHeaders(baseUrl: string, model: string, apiKey: string): Record<string, string> {
+  return { 'X-Byok-Base-Url': normalizeBaseUrl(baseUrl), 'X-Byok-Model': model.trim(), 'X-Byok-Key': apiKey.trim() };
 }
 
 export function buildGitHeaders(cfg?: { platform?: string; account: string; token: string } | null): Record<string, string> | null {

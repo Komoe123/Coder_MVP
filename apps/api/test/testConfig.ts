@@ -1,7 +1,5 @@
 import type { AppConfig } from '../src/lib/config.js';
 
-const DEEPSEEK = { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1' };
-
 /** 单测用完整配置（不依赖真实环境变量） */
 export function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
@@ -18,7 +16,7 @@ export function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     maxConcurrentRuns: 3,
     ipHourlyRateLimit: 30,
     trialAccessCode: undefined,
-    byokProviders: [],
+    byokAllowedHosts: [],
     gitAllowedHosts: ['github.com'],
     gitRepoPrefix: 'atoms-',
     gitDefaultVisibility: 'private',
@@ -27,7 +25,7 @@ export function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   };
 }
 
-/** 带一个可用 BYOK 服务商的配置（用于模型解析相关测试） */
+/** 带一个允许的 Base URL 域名的配置（用于模型解析相关测试） */
 export function makeByokTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
-  return makeTestConfig({ byokProviders: [DEEPSEEK], ...overrides });
+  return makeTestConfig({ byokAllowedHosts: ['api.deepseek.com'], ...overrides });
 }

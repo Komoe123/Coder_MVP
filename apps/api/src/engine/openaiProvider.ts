@@ -15,6 +15,12 @@ function mapHttpStatus(status: number): { code: EngineError['code']; message: st
   }
   if (status === 429) return { code: 'PROVIDER_RATE_LIMITED', message: '模型服务商限流，请稍后重试' };
   if (status === 402) return { code: 'PROVIDER_BALANCE_EXHAUSTED', message: '模型账户余额不足' };
+  if (status === 404) {
+    return {
+      code: 'PROVIDER_UNREACHABLE',
+      message: '接口返回 404，请检查 Base URL 是否正确（通常需要以 /v1 结尾，例如 https://api.deepseek.com/v1）',
+    };
+  }
   return { code: 'PROVIDER_UNREACHABLE', message: `模型服务商返回错误（HTTP ${status}）` };
 }
 
@@ -47,6 +53,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
     try {
       res = await this.fetchImpl(`${this.baseUrl}/models`, {
         headers: { Authorization: `Bearer ${this.apiKey}`, Accept: 'application/json' },
+        // 禁止跟随重定向：防止 Base URL 通过 30x 把请求（含 Authorization）带到非白名单地址
+        redirect: 'error',
       });
     } catch {
       throw new EngineError('PROVIDER_UNREACHABLE', '无法连接模型服务商，请检查 Base URL 或网络');
@@ -82,6 +90,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         },
         body: JSON.stringify(body),
         signal: req.signal,
+        redirect: 'error',
       });
     } catch (err) {
       if (isAbort(err)) throw err;
