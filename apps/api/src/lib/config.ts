@@ -50,12 +50,14 @@ const envSchema = z.object({
   SANDBOX_CPUS: z.preprocess(emptyToUndefined, z.coerce.number().min(0.1).max(8).default(0.5)),
   /**
    * 沙箱容器接入的 Docker 网络：
-   * SANDBOX_NETWORK_INTERNAL=true（默认）时建 internal 网络（禁止应用出网，防内容外泄）；
-   * 平台 api 容器在创建/重建网络时会被自动加入该网络，以便按容器名探活。
-   * 若运行时把 false 的请求传给已存在的 internal 网络，跨网络探测会失败，需删网络重建。
+   * 注意：Docker 的 internal 网络**不支持端口发布**（不生成 DNAT 规则，宿主机端口不可达），
+   * 而预览必须用「每应用独立宿主端口」，因此默认必须为 false（普通 bridge）。
+   * internal=true 仅用于「不暴露端口、只做内网验证」的场景。
+   * 平台 api 容器与数据库容器会被自动接入该网络（数据库以 SANDBOX_DB_HOST 为别名），
+   * 应用容器即通过 Docker 内嵌 DNS 解析到数据库。
    */
   SANDBOX_NETWORK: strWithDefault('atoms-apps'),
-  SANDBOX_NETWORK_INTERNAL: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).default('true')),
+  SANDBOX_NETWORK_INTERNAL: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).default('false')),
   /** 探活方式：true=沙箱网络内按容器名访问（api 容器与沙箱同网络，部署形态）；false=走宿主机端口（api 跑宿主机时） */
   SANDBOX_INTERNAL_PROBE: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).default('true')),
   /** 宿主机上存放应用源码的目录（api 容器需要与宿主机同路径挂载，才能 bind-mount 给应用容器） */
