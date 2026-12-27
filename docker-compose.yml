@@ -37,8 +37,17 @@ services:
       HOST: "0.0.0.0"
       # 容器内数据库主机名是 postgres；覆盖 .env 里给本机直跑用的 localhost 连接串
       DATABASE_URL: "postgres://${POSTGRES_USER:-atoms}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-atoms}"
+      # T14 沙箱编排：api 需要访问宿主机 docker.sock 与 18100-18199 端口、并读写 /opt/atoms-sandbox
+      DOCKER_SOCKET_PATH: "/var/run/docker.sock"
+      SANDBOX_HOST_PATH: "/opt/atoms-sandbox"
+      SANDBOX_PORT_BASE: "${SANDBOX_PORT_BASE:-18100}"
     expose:
       - "3000"
+    group_add:
+      - "${DOCKER_SOCKET_GID:-987}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${SANDBOX_HOST_PATH:-/opt/atoms-sandbox}:${SANDBOX_HOST_PATH:-/opt/atoms-sandbox}
     depends_on:
       postgres:
         condition: service_healthy

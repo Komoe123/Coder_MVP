@@ -134,7 +134,19 @@ export type BuildEvent =
   | { type: 'spec_ready'; spec: BuildSpec }
   | { type: 'file_done'; path: string; bytes: number }
   | { type: 'repair'; round: number; issues: string[] }
+  | { type: 'sandbox'; status: 'starting' | 'running' | 'error'; port?: number; url?: string; message?: string }
   | { type: 'failed'; code: ErrorCode; message: string };
+
+/** 沙箱状态（GET /api/projects/:id/sandbox）：独立端口 + 运行状态 + 预览地址 */
+export interface SandboxInfo {
+  status: 'none' | 'stopped' | 'starting' | 'running' | 'error';
+  port: number | null;
+  url: string | null;
+  versionNo: number | null;
+  lastError: string | null;
+  /** 后台管理员口令（仅本访客可查）：首次启动时展示一次，用于登录生成物的 /admin */
+  adminPassword?: string | null;
+}
 
 export interface GenerationRunDto {
   id: string;

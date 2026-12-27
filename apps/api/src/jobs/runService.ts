@@ -16,6 +16,10 @@ import type { AppConfig } from '../lib/config.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { EngineError, addUsage, zeroUsage, type LLMUsage } from '../engine/types.js';
 import type { ResolvedModel } from '../lib/modelResolver.js';
+import { SandboxService, type SandboxResult } from '../lib/sandbox.js';
+import { fileKeyOfPath, repairPrompt } from '../engine/prompts.js';
+import type { LLMProvider } from '../engine/types.js';
+import { validateFiles } from '../engine/validators.js';
 import * as pipeline from '../engine/pipeline.js';
 
 type RunRow = typeof schema.generationRuns.$inferSelect;
@@ -77,6 +81,8 @@ export function toVersionDto(row: VersionRow): ProjectVersionDto {
 export class RunService {
   readonly db: DbHandle;
   private readonly config: AppConfig;
+  /** T14：每应用运行时沙箱（Docker 容器），可通过构造参数注入替身便于测试 */
+  readonly sandbox: SandboxService;
 
   private active = 0;
   private queue: string[] = [];
@@ -85,9 +91,20 @@ export class RunService {
   private readonly listeners = new Map<string, Set<(e: StoredEvent) => void>>();
   private readonly seqs = new Map<string, number>();
 
-  constructor(opts: { db: DbHandle; config: AppConfig }) {
+  constructor(opts: { db: DbHandle; config: AppConfig; sandbox?: SandboxService }) {
     this.db = opts.db;
     this.config = opts.config;
+    this.sandbox = opts.sandbox ?? new SandboxService({ db: opts.db, config: opts.config });
+  }
+
+  /** 沙箱对外预览地址：把端口拼到 APP_BASE_URL 的主机名上（纯 HTTP 或 HTTPS 沿用平台协议） */
+  sandboxUrl(port: number): string {
+    try {
+      const u = new URL(this.config.appBaseUrl);
+      return `${u.protocol}//${u.hostname}:${port}/`;
+    } catch {
+      return `http://127.0.0.1:${port}/`;
+    }
   }
 
   // ---------------- 启动恢复 ----------------
@@ -457,6 +474,24 @@ export class RunService {
       addUsage(usage, rep.usage);
       files = rep.files;
 
+      // T16：真启动校验 —— 把版本临时写入沙箱并起容器探活；失败带真实日志回修（≤2 轮）
+      // 注意：此处版本尚未入库，沙箱按「候选版本文件」启动；入库后会被正式版本覆盖（同一文件集合）
+      const sandboxOutcome = await this.startSandboxWithRepair({
+        projectId: project.id,
+        visitorId: project.visitorId,
+        versionNo: project.currentVersion + 1,
+        spec,
+        plan,
+        files,
+        idea: project.idea,
+        emit,
+        provider: model.provider,
+        signal: controller.signal,
+        addUsage: (delta) => addUsage(usage, delta),
+      });
+      files = sandboxOutcome.files;
+      const sandbox: SandboxResult = sandboxOutcome.sandbox;
+
       await sink.flush();
       if (controller.signal.aborted) {
         const err = new Error('aborted');
@@ -483,6 +518,13 @@ export class RunService {
           .update(schema.projects)
           .set({ currentVersion: newVersionNo, status: 'ready', updatedAt: finishedAt })
           .where(eq(schema.projects.id, project.id));
+        // 沙箱已按候选文件运行通过：把版本号对齐到正式版本
+        if (sandbox.ok || !this.config.sandboxEnabled) {
+          await tx
+            .update(schema.appSandboxes)
+            .set({ versionNo: newVersionNo, status: sandbox.ok ? 'running' : 'stopped', updatedAt: finishedAt })
+            .where(eq(schema.appSandboxes.projectId, project.id));
+        }
         await tx
           .update(schema.generationRuns)
           .set({
@@ -525,6 +567,119 @@ export class RunService {
   }
 
   // ---------------- 内部工具 ----------------
+
+  /**
+   * T16：真启动校验 —— 用候选版本文件起沙箱容器探活。
+   * 启动失败时把容器真实日志交给模型回修（≤2 轮），再重新起容器；最终仍失败则抛 VALIDATION_FAILED。
+   * 返回的 files 是最后一轮（可能已回修）的文件集合。
+   */
+  private async startSandboxWithRepair(input: {
+    projectId: string;
+    visitorId: string;
+    versionNo: number;
+    spec: BuildSpec;
+    plan: BuildPlan;
+    files: Record<string, string>;
+    idea: string;
+    emit: pipeline.EmitFn;
+    provider: LLMProvider;
+    signal?: AbortSignal;
+    addUsage: (delta: LLMUsage) => void;
+  }): Promise<{ files: Record<string, string>; sandbox: SandboxResult }> {
+    const { projectId, visitorId, spec, plan, idea, emit, signal, provider } = input;
+    let files = { ...input.files };
+    let sandbox: SandboxResult | null = null;
+    const maxRounds = 2;
+
+    for (let round = 0; round <= maxRounds; round++) {
+      if (signal?.aborted) {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        throw err;
+      }
+      if (!this.config.sandboxEnabled) {
+        emit({ type: 'sandbox', status: 'error', message: '沙箱未启用（SANDBOX_ENABLED=false），跳过真启动校验' });
+        return {
+          files,
+          sandbox: {
+            ok: false,
+            containerName: '',
+            port: 0,
+            schemaName: '',
+            adminPassword: '',
+            sessionSecret: '',
+            status: 'error',
+            errorMessage: '沙箱未启用',
+          },
+        };
+      }
+      emit({ type: 'sandbox', status: 'starting' });
+      sandbox = await this.sandbox.startWithFiles(projectId, visitorId, files, input.versionNo);
+      if (sandbox.ok) {
+        emit({
+          type: 'sandbox',
+          status: 'running',
+          port: sandbox.port,
+          url: this.sandboxUrl(sandbox.port),
+        });
+        return { files, sandbox };
+      }
+      if (round === maxRounds) break;
+      const logsTail = (sandbox.logs ?? '').trim().slice(-3000);
+      const issue = `启动失败：${sandbox.errorMessage ?? '探活失败'}${logsTail ? `\n容器日志（最后 3000 字）：\n${logsTail}` : ''}`;
+      emit({ type: 'sandbox', status: 'error', message: issue });
+      emit({ type: 'repair', round: round + 1, issues: [`server.js: ${issue}`] });
+
+      // 选择要回修的文件：优先 server.js；若日志明显指向建表 SQL 则改 db/schema.sql
+      const sqlProblem = /schema\.sql|SQL|relation .* does not exist|syntax error at or near/i.test(logsTail);
+      const targetPath = sqlProblem ? 'db/schema.sql' : 'server.js';
+      const key = fileKeyOfPath(targetPath);
+      if (!key) break;
+      const base = repairPrompt(key, files[targetPath] ?? '', [issue]);
+      let raw = '';
+      try {
+        for await (const chunk of provider.stream({
+          ...base,
+          stage: 'repair',
+          signal,
+          payload: {
+            idea,
+            spec,
+            plan,
+            file: targetPath,
+            content: files[targetPath] ?? '',
+            issues: [issue],
+          },
+        })) {
+          if (chunk.text) raw += chunk.text;
+          if (chunk.usage) input.addUsage(chunk.usage);
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') throw err;
+        break;
+      }
+      const cleaned = pipeline.stripCodeFence(raw).trim();
+      if (!cleaned || cleaned === files[targetPath]) break;
+      // 回修结果至少要过静态校验，否则不做无意义的重启
+      const staticIssues = validateFiles({ ...files, [targetPath]: cleaned }).filter((i) => i.file === targetPath);
+      if (staticIssues.length > 0) {
+        emit({
+          type: 'sandbox',
+          status: 'error',
+          message: `回修后的 ${targetPath} 仍未通过静态校验：${staticIssues.map((i) => i.message).join('；')}`,
+        });
+        files = { ...files, [targetPath]: cleaned };
+        break;
+      }
+      files = { ...files, [targetPath]: cleaned };
+    }
+
+    emit({ type: 'sandbox', status: 'error', message: sandbox?.errorMessage ?? '沙箱启动失败' });
+    throw new EngineError(
+      'VALIDATION_FAILED',
+      `应用启动校验未通过：${sandbox?.errorMessage ?? '探活失败'}${sandbox?.logs ? `\n日志：${sandbox.logs.slice(-1500)}` : ''}`,
+    );
+  }
 
   private async markFailed(runId: string, projectId: string, code: ErrorCode, message: string): Promise<void> {
     await this.finalizeRun(runId, 'failed', code, message);

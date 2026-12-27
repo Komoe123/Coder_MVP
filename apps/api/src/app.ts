@@ -24,6 +24,7 @@ import { registerVersionRoutes } from './routes/versions.js';
 import { registerPublishRoutes, registerPublicSiteRoutes } from './routes/publish.js';
 import { registerSettingsRoutes } from './routes/settings.js';
 import { registerGitRoutes } from './routes/git.js';
+import { registerSandboxRoutes } from './routes/sandbox.js';
 
 /** 日志脱敏规则：T1 先行，T10 的 BYOK Key / T12 的 Git Token 也在其中 */
 export const LOG_REDACT_PATHS = [
@@ -113,7 +114,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
   await app.register(async (instance) => {
     await registerHealthRoutes(instance, { checkDb: opts.checkDb });
     await registerSessionRoutes(instance, opts.config);
-    await registerProjectRoutes(instance, { projects: opts.repos.projects });
+    await registerProjectRoutes(instance, { projects: opts.repos.projects, sandbox: opts.runService?.sandbox });
     if (opts.runService) {
       const runService = opts.runService;
       await registerRunRoutes(instance, { runService, config: opts.config });
@@ -122,6 +123,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
       await registerPublicSiteRoutes(instance, { db: runService.db });
       await registerSettingsRoutes(instance, { config: opts.config });
       await registerGitRoutes(instance, { db: runService.db, config: opts.config });
+      await registerSandboxRoutes(instance, { runService, config: opts.config });
     }
   });
 

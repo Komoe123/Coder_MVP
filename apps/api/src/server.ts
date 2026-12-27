@@ -46,6 +46,38 @@ async function main(): Promise<void> {
     app.log.error({ err }, '启动恢复失败（继续启动）');
   }
 
+  // T14：沙箱自检（不阻塞启动）：Docker socket 是否可用、平台容器是否接入沙箱网络、空闲容器清理定时器
+  let idleTimer: NodeJS.Timeout | null = null;
+  void (async () => {
+    if (!config.sandboxEnabled) {
+      app.log.warn('沙箱未启用（SANDBOX_ENABLED=false）：只做静态校验，不启动应用容器');
+      return;
+    }
+    const ping = await runService.sandbox.enginePing().catch(() => false);
+    if (!ping) {
+      app.log.warn(
+        { dockerSocketPath: config.dockerSocketPath },
+        'Docker socket 不可用：沙箱启动会失败，请检查 api 容器的 socket 挂载与权限',
+      );
+      return;
+    }
+    const joined = await runService.sandbox.joinPlatformNetwork();
+    app.log.info(
+      {
+        sandboxNetwork: config.sandboxNetwork,
+        internal: config.sandboxNetworkInternal,
+        image: config.sandboxImage,
+        portBase: config.sandboxPortBase,
+        joinedNetwork: joined,
+      },
+      '沙箱已就绪',
+    );
+    idleTimer = setInterval(() => {
+      void runService.sandbox.idleCleanup().catch(() => 0);
+    }, 60_000);
+    idleTimer.unref();
+  })();
+
   let shuttingDown = false;
   const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
     if (shuttingDown) return;
@@ -59,6 +91,7 @@ async function main(): Promise<void> {
     forceTimer.unref();
 
     try {
+      if (idleTimer) clearInterval(idleTimer);
       await app.close();
       await db.close();
       app.log.info('已优雅关闭');

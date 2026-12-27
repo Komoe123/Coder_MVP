@@ -6,6 +6,8 @@ import type { ProjectRecord, ProjectsRepo } from '../repos/projects.js';
 
 export interface ProjectsRouteDeps {
   projects: ProjectsRepo;
+  /** 可选：有沙箱时在删除项目前回收容器 / schema / 目录 */
+  sandbox?: { remove(projectId: string): Promise<void> };
 }
 
 const idSchema = z
@@ -117,6 +119,12 @@ export async function registerProjectRoutes(app: FastifyInstance, deps: Projects
   app.delete('/api/projects/:id', async (request, reply) => {
     const visitorId = requireVisitorId(request);
     const id = parseProjectId(request);
+    // 先确认归属再回收沙箱，避免越权删除触发他人资源清理
+    const owned = await deps.projects.findByIdForVisitor(id, visitorId);
+    if (!owned) throw notFound('项目不存在');
+    if (deps.sandbox) {
+      await deps.sandbox.remove(id).catch(() => undefined);
+    }
     const removed = await deps.projects.deleteByIdForVisitor(id, visitorId);
     if (!removed) throw notFound('项目不存在');
     reply.code(204).send();

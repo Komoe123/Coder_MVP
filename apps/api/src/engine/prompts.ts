@@ -18,6 +18,19 @@ export function filePathOf(file: FileKey): string {
   return 'db/schema.sql';
 }
 
+export function fileKeyOfPath(path: string): FileKey | null {
+  const map: Record<string, FileKey> = {
+    'public/index.html': 'html',
+    'public/styles.css': 'css',
+    'public/app.js': 'js',
+    'public/admin.html': 'admin_html',
+    'public/admin.js': 'admin_js',
+    'server.js': 'server',
+    'db/schema.sql': 'sql',
+  };
+  return map[path] ?? null;
+}
+
 export function specPrompt(idea: string): Omit<LLMRequest, 'stage' | 'payload' | 'signal'> {
   const system = `${BASE_SYSTEM}
 当前角色：Emma（产品规划）。只输出一个 JSON 对象，不要任何其它字符。结构：

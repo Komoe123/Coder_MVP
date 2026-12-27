@@ -37,6 +37,30 @@ const envSchema = z.object({
   GIT_REPO_PREFIX: strWithDefault('atoms-'),
   GIT_DEFAULT_VISIBILITY: z.preprocess(emptyToUndefined, z.enum(['private', 'public']).default('private')),
   GIT_COMMIT_AUTHOR: strWithDefault('Atoms Builder <builder@atoms.local>'),
+
+  // ---- T14 每应用运行时沙箱（Docker 编排） ----
+  // 默认开启；没有 Docker socket 时运行时会退化为「仅静态校验、不起容器」
+  SANDBOX_ENABLED: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).default('true')),
+  DOCKER_SOCKET_PATH: strWithDefault('/var/run/docker.sock'),
+  SANDBOX_IMAGE: strWithDefault('atoms-app-runtime:latest'),
+  SANDBOX_PORT_BASE: intWithDefault(18100, 1024),
+  SANDBOX_MAX_APPS: intWithDefault(8, 1),
+  SANDBOX_IDLE_MINUTES: intWithDefault(10, 1),
+  SANDBOX_MEMORY_MB: intWithDefault(256, 64),
+  SANDBOX_CPUS: z.preprocess(emptyToUndefined, z.coerce.number().min(0.1).max(8).default(0.5)),
+  /**
+   * 沙箱容器接入的 Docker 网络：
+   * SANDBOX_NETWORK_INTERNAL=true（默认）时建 internal 网络（禁止应用出网，防内容外泄）；
+   * 平台 api 容器在创建/重建网络时会被自动加入该网络，以便按容器名探活。
+   * 若运行时把 false 的请求传给已存在的 internal 网络，跨网络探测会失败，需删网络重建。
+   */
+  SANDBOX_NETWORK: strWithDefault('atoms-apps'),
+  SANDBOX_NETWORK_INTERNAL: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).default('true')),
+  /** 探活方式：true=沙箱网络内按容器名访问（api 容器与沙箱同网络，部署形态）；false=走宿主机端口（api 跑宿主机时） */
+  SANDBOX_INTERNAL_PROBE: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).default('true')),
+  /** 宿主机上存放应用源码的目录（api 容器需要与宿主机同路径挂载，才能 bind-mount 给应用容器） */
+  SANDBOX_HOST_PATH: strWithDefault('/opt/atoms-sandbox'),
+  SANDBOX_DB_HOST: strWithDefault('postgres'),
 });
 
 export interface AppConfig {
@@ -60,6 +84,21 @@ export interface AppConfig {
   gitRepoPrefix: string;
   gitDefaultVisibility: 'private' | 'public';
   gitCommitAuthor: string;
+
+  // ---- T14 每应用运行时沙箱 ----
+  sandboxEnabled: boolean;
+  dockerSocketPath: string;
+  sandboxImage: string;
+  sandboxPortBase: number;
+  sandboxMaxApps: number;
+  sandboxIdleMinutes: number;
+  sandboxMemoryMb: number;
+  sandboxCpus: number;
+  sandboxNetwork: string;
+  sandboxNetworkInternal: boolean;
+  sandboxInternalProbe: boolean;
+  sandboxHostPath: string;
+  sandboxDbHost: string;
 }
 
 export class ConfigError extends Error {
@@ -178,5 +217,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     gitRepoPrefix: e.GIT_REPO_PREFIX,
     gitDefaultVisibility: e.GIT_DEFAULT_VISIBILITY,
     gitCommitAuthor: e.GIT_COMMIT_AUTHOR,
+    sandboxEnabled: e.SANDBOX_ENABLED === 'true',
+    dockerSocketPath: e.DOCKER_SOCKET_PATH,
+    sandboxImage: e.SANDBOX_IMAGE,
+    sandboxPortBase: e.SANDBOX_PORT_BASE,
+    sandboxMaxApps: e.SANDBOX_MAX_APPS,
+    sandboxIdleMinutes: e.SANDBOX_IDLE_MINUTES,
+    sandboxMemoryMb: e.SANDBOX_MEMORY_MB,
+    sandboxCpus: e.SANDBOX_CPUS,
+    sandboxNetwork: e.SANDBOX_NETWORK,
+    sandboxNetworkInternal: e.SANDBOX_NETWORK_INTERNAL === 'true',
+    sandboxInternalProbe: e.SANDBOX_INTERNAL_PROBE === 'true',
+    sandboxHostPath: e.SANDBOX_HOST_PATH,
+    sandboxDbHost: e.SANDBOX_DB_HOST,
   };
 }

@@ -151,6 +151,36 @@ export const publishedSites = pgTable('published_sites', {
   publishedAt: timestamp('published_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * 每应用运行时沙箱（T14）：一个项目对应一个容器 + 一个独立端口 + 一个 Postgres schema
+ * - 应用级密钥（后台管理员口令 / 会话签名）加密后存本表（平台 SESSION_SECRET 派生密钥），
+ *   仅用于重建容器时注入环境变量，不写进源码文件、不进 prompt、不写日志；
+ * - status: stopped | starting | running | error
+ */
+export const appSandboxes = pgTable(
+  'app_sandboxes',
+  {
+    projectId: uuid('project_id')
+      .primaryKey()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    visitorId: uuid('visitor_id')
+      .notNull()
+      .references(() => visitors.id, { onDelete: 'cascade' }),
+    containerName: text('container_name').notNull(),
+    port: integer('port').notNull(),
+    schemaName: text('schema_name').notNull(),
+    status: text('status').notNull().default('stopped'),
+    versionNo: integer('version_no'),
+    adminPasswordEnc: text('admin_password_enc').notNull(),
+    sessionSecretEnc: text('session_secret_enc').notNull(),
+    lastError: text('last_error'),
+    lastAccessAt: timestamp('last_access_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('app_sandboxes_port_uq').on(t.port), index('app_sandboxes_status_idx').on(t.status)],
+);
+
 /** Git 推送记录（T12）：不存 Token，只记平台 / 账户 / 仓库全名等元信息 */
 export const gitPushes = pgTable(
   'git_pushes',
