@@ -107,6 +107,11 @@ describe('内置演示引擎跑通完整流水线', () => {
       const a = validateFiles({ ...files, 'public/app.js': appJs });
       expect(a.some((i) => i.file === 'public/app.js' && /公开|未登录|api\/public/.test(i.message))).toBe(true);
 
+      // GET /api/data/... 读 + POST /api/public/... 公开写 → 不应误报
+      const goodJs = `${files['public/app.js']}\nfetch('/api/data/menuItems?limit=200');\nfetch('/api/public/reservations', { method: 'POST', body: JSON.stringify({ name: 'x' }) });`;
+      const g = validateFiles({ ...files, 'public/app.js': goodJs });
+      expect(g.some((i) => i.file === 'public/app.js' && /未登录会 401/.test(i.message))).toBe(false);
+
       // server.js 把 uuid 主键按纯数字校验 → 应报错
       const srv = `${files['server.js']}\nfunction parseId(value) {\n  if (!/^\\d{1,15}$/.test(String(value))) return null;\n  return Number(value);\n}\n`;
       const b = validateFiles({ ...files, 'server.js': srv });

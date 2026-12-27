@@ -18,6 +18,46 @@ export function isAllowedFilePath(path: string): boolean {
 }
 
 /**
+ * 判断前台脚本是否存在「以 POST/PUT/DELETE 调用 /api/data/...」的同一次调用。
+ * 做法：定位每处 /api/data/，向前找最近的 '(' 并配对到 ')'，只检查该调用参数文本，
+ * 因此 fetch('/api/public/reservations', { method: 'POST' }) 不会因为脚本别处有 GET /api/data 而被误报。
+ */
+function hasWriteCallToDataApi(js: string): boolean {
+  const WRITE_METHOD = /method\s*:\s*['"`](POST|PUT|DELETE)['"`]|^\s*\(\s*['"`](POST|PUT|DELETE)['"`]/i;
+  let pos = js.indexOf('/api/data/');
+  while (pos !== -1) {
+    let open = -1;
+    for (let k = pos; k >= Math.max(0, pos - 200); k--) {
+      const ch = js[k];
+      if (ch === '(') {
+        open = k;
+        break;
+      }
+      if (ch === ';' || ch === '{' || ch === '}' || ch === '\n') break;
+    }
+    if (open !== -1) {
+      let depth = 0;
+      let end = js.length;
+      for (let k = open; k < js.length && k < open + 1500; k++) {
+        const ch = js[k];
+        if (ch === '(') depth++;
+        else if (ch === ')') {
+          depth--;
+          if (depth === 0) {
+            end = k;
+            break;
+          }
+        }
+      }
+      const call = js.slice(open, end + 1);
+      if (WRITE_METHOD.test(call)) return true;
+    }
+    pos = js.indexOf('/api/data/', pos + 1);
+  }
+  return false;
+}
+
+/**
  * 静态校验（全栈生成物）：
  * - 文件齐全与体积上限
  * - public/index.html 主容器、样式与脚本引用
@@ -80,8 +120,9 @@ export function validateFiles(files: Record<string, string>): ValidationIssue[] 
     if (/^\s*export\s+/m.test(js) || /\bimport\s+[\w{*]/.test(js)) {
       issues.push({ file: 'public/app.js', message: '浏览器脚本不能使用 import/export（请用 IIFE 普通脚本）' });
     }
-    // 前台是公开页面（未登录）：调用需登录的写接口必然 401，公开表单必须走 /api/public/:collection
-    if (/method\s*:\s*['"](POST|PUT|DELETE)['"]/i.test(js) && /\/api\/data\//.test(js)) {
+    // 前台是公开页面（未登录）：调用需登录的写接口必然 401，公开表单必须走 /api/public/:collection。
+    // 只看「同一次调用」里的路径与 method，避免把别处出现的 POST（如 /api/public/reservations）误判。
+    if (hasWriteCallToDataApi(js)) {
       issues.push({
         file: 'public/app.js',
         message: '前台页面不应调用需要登录的写接口 POST/PUT/DELETE /api/data/<collection>（未登录会 401）；公开表单提交请改用 POST /api/public/<collection>，增删改只在后台 /admin 做',
