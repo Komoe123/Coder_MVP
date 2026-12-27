@@ -190,6 +190,8 @@ describe('SandboxService 启动流程', () => {
     expect(body.HostConfig.NetworkMode).toBe('atoms-apps');
     expect(body.HostConfig.PortBindings['3000/tcp'][0]?.HostPort).toBe('18100');
     const dbEnv = body.Env.find((e) => e.startsWith('DATABASE_URL=')) ?? '';
+    // 空格必须是 %20 而不是 '+'：pg / libpq 不会把 '+' 还原为空格，否则 search_path 直接失效
+    expect(dbEnv).not.toContain('+');
     const decoded = decodeURIComponent(dbEnv);
     expect(decoded).toContain('postgres://atoms:pwd@postgres:5432/atoms');
     expect(decoded).toContain('search_path=app_');

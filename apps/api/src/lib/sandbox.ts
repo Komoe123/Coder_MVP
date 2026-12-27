@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { eq } from 'drizzle-orm';
+import { Pool } from 'pg';
 import type { AppConfig } from './config.js';
 import type { DbHandle } from '../db/client.js';
 import * as schema from '../db/schema.js';
@@ -126,9 +127,10 @@ export class SandboxService {
       return '';
     }
     parsed.hostname = this.deps.config.sandboxDbHost;
-    // 每应用 schema 通过 search_path 隔离；同一库用户连接（M0 暂不建独立角色）
+    // 每应用 schema 通过 search_path 隔离；注意 URLSearchParams 会把空格编码成 '+'，
+    // 而 pg / libpq 不会把 '+' 还原成空格，会导致 search_path 失效 → 必须显式用 %20 编码。
     parsed.searchParams.set('options', `-c search_path=${schemaName},public`);
-    return parsed.toString();
+    return parsed.toString().replace(/\+/g, '%20');
   }
 
   private async ensureSchema(schemaName: string, sql: string): Promise<void> {
@@ -478,6 +480,23 @@ export class SandboxService {
     await this.deps.db.orm
       .delete(schema.appSandboxes)
       .where(eq(schema.appSandboxes.projectId, projectId));
+  }
+
+  /** 诊断用：在应用 schema 内执行一条只读 SQL（返回行数组） */
+  async querySchema(schemaName: string, sql: string, params: unknown[] = []): Promise<unknown[]> {
+    const safe = /^app_[a-z0-9_]{4,40}$/.test(schemaName) ? schemaName : '';
+    if (!safe) return [];
+    const pool = new Pool({
+      connectionString: `${this.appDbUrl(safe)}`,
+      max: 1,
+      connectionTimeoutMillis: 3000,
+    });
+    try {
+      const res = await pool.query(sql, params);
+      return res.rows as unknown[];
+    } finally {
+      await pool.end().catch(() => undefined);
+    }
   }
 
   async getRecord(projectId: string) {

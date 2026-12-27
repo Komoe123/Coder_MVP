@@ -323,7 +323,7 @@ app.post('/api/auth/login', function (req, res) {
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
     return res.status(401).json({ error: '口令不正确' });
   }
-  const payload = Date.now().toString(36) + '.' + crypto.randomBytes(8).toString('hex');
+  const payload = Date.now().toString(36) + '-' + crypto.randomBytes(8).toString('hex');
   res.setHeader('Set-Cookie', COOKIE + '=' + encodeURIComponent(payload + '.' + sign(payload)) + '; HttpOnly; Path=/; SameSite=Lax; Max-Age=86400');
   res.json({ ok: true });
 });
