@@ -1,6 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import type { BuildEvent, BuildSpec, GenerationRunDto, Project, ProjectVersionDto, RunStatus } from '@atoms/shared';
+import type {
+  BuildEvent,
+  BuildSpec,
+  GenerationRunDto,
+  Project,
+  ProjectVersionDto,
+  RunStatus,
+  SandboxInfo,
+} from '@atoms/shared';
 import * as api from '../../lib/api';
 import { ApiRequestError } from '../../lib/api';
 import {
@@ -12,7 +20,7 @@ import {
   listByokEntries,
   setActiveByok,
 } from '../../lib/settings';
-import { buildPreviewDoc, downloadZip } from '../../lib/preview';
+import { downloadZip } from '../../lib/preview';
 
 interface StageState {
   status: 'idle' | 'running' | 'done';
@@ -64,6 +72,26 @@ const FILE_LIST = [
   'server.js',
   'db/schema.sql',
 ] as const;
+
+const SANDBOX_STATUS_TEXT: Record<SandboxInfo['status'], string> = {
+  none: '未启动',
+  stopped: '已停止',
+  starting: '启动中',
+  running: '运行中',
+  error: '启动失败',
+};
+
+const SANDBOX_STATUS_STYLE: Record<SandboxInfo['status'], string> = {
+  none: 'bg-slate-100 text-slate-600',
+  stopped: 'bg-slate-100 text-slate-600',
+  starting: 'bg-amber-100 text-amber-700',
+  running: 'bg-emerald-100 text-emerald-700',
+  error: 'bg-red-100 text-red-700',
+};
+
+function SandboxIcon() {
+  return <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-300 border-t-slate-700" />;
+}
 
 function Spinner() {
   return (
@@ -140,6 +168,12 @@ export default function Workspace() {
   const [notice, setNotice] = useState<string | null>(null);
   const [publishedUrl, setPublishedUrl] = useState<string | null>(null);
   const [gitMsg, setGitMsg] = useState<string | null>(null);
+  // T15：应用运行时沙箱（独立容器 + 独立端口 / 独立源）
+  const [sandbox, setSandbox] = useState<SandboxInfo | null>(null);
+  const [sandboxMsg, setSandboxMsg] = useState<string | null>(null);
+  const [sandboxBusy, setSandboxBusy] = useState<string | null>(null);
+  // 预览 iframe 的 reload 计数：沙箱重启后换 key 强制重新加载
+  const [previewNonce, setPreviewNonce] = useState(0);
   // MVP 不设平台额度：未配置自带 API Key 时不发起生成，先引导到设置页
   const [needsByok, setNeedsByok] = useState(false);
   // 本机可配置多份模型 Key，这里维护当前选中的一份（可随时切换）
@@ -222,6 +256,21 @@ export default function Workspace() {
     if (ev.type === 'failed') {
       setError(`${ev.message}（${ev.code}）`);
     }
+    if (ev.type === 'sandbox') {
+      if (ev.status === 'error') {
+        setSandboxMsg(ev.message ?? '沙箱启动失败');
+        return;
+      }
+      setSandbox((cur) => ({
+        status: ev.status,
+        port: ev.port ?? cur?.port ?? null,
+        url: ev.url ?? cur?.url ?? null,
+        versionNo: cur?.versionNo ?? null,
+        lastError: null,
+        adminPassword: cur?.adminPassword ?? null,
+      }));
+      if (ev.status === 'running') setPreviewNonce((n) => n + 1);
+    }
   }
 
   async function refreshData(projectId: string): Promise<Project | null> {
@@ -232,7 +281,44 @@ export default function Workspace() {
     setVersions(vs);
     if (p.slug && p.publishedVersion) setPublishedUrl(`/p/${p.slug}`);
     else setPublishedUrl(null);
+    // 沙箱信息失败不影响主流程
+    try {
+      setSandbox(await api.getSandbox(projectId));
+    } catch {
+      /* 忽略 */
+    }
+    setPreviewNonce((n) => n + 1);
     return p;
+  }
+
+  async function handleSandboxStart(): Promise<void> {
+    if (!project) return;
+    setSandboxBusy('start');
+    setError(null);
+    setSandboxMsg(null);
+    try {
+      const r = await api.startSandbox(project.id);
+      setSandbox(r.sandbox);
+      if (!r.ok) setSandboxMsg(r.error ?? '沙箱启动失败');
+      else setPreviewNonce((n) => n + 1);
+    } catch (err) {
+      setSandboxMsg(err instanceof ApiRequestError ? err.message : '启动沙箱失败，请重试');
+    } finally {
+      setSandboxBusy(null);
+    }
+  }
+
+  async function handleSandboxStop(): Promise<void> {
+    if (!project) return;
+    setSandboxBusy('stop');
+    try {
+      const r = await api.stopSandbox(project.id);
+      setSandbox(r.sandbox);
+    } catch (err) {
+      setSandboxMsg(err instanceof ApiRequestError ? err.message : '停止沙箱失败');
+    } finally {
+      setSandboxBusy(null);
+    }
   }
 
   function subscribe(runId: string): void {
@@ -302,6 +388,14 @@ export default function Workspace() {
         if (cancelled) return;
         setProject(p);
         if (p.slug && p.publishedVersion) setPublishedUrl(`/p/${p.slug}`);
+        setSandboxMsg(null);
+        setSandbox(null);
+        void api
+          .getSandbox(id)
+          .then((s) => {
+            if (!cancelled) setSandbox(s);
+          })
+          .catch(() => undefined);
         const [v, vs, latest] = await Promise.all([api.getCurrentVersion(id), api.listVersions(id), api.getLatestRun(id)]);
         if (cancelled) return;
         setVersion(v);
@@ -364,7 +458,8 @@ export default function Workspace() {
       .catch((err: unknown) => setGitMsg(err instanceof Error ? `自动提交失败：${err.message}` : '自动提交失败'));
   }, [runStatus, version, project]);
 
-  const previewDoc = useMemo(() => (version ? buildPreviewDoc(version.files) : ''), [version]);
+  const sandboxRunning = sandbox?.status === 'running' && Boolean(sandbox.url);
+  const adminUrl = sandbox?.url ? `${sandbox.url.replace(/\/$/, '')}/admin` : null;
 
   async function handleConfirm(): Promise<void> {
     if (!run) return;
@@ -498,6 +593,10 @@ export default function Workspace() {
       await refreshData(project.id);
       setRightTab('preview');
       setNotice(`已回滚到 v${versionNo}`);
+      // 沙箱若在运行，重启到回滚后的版本
+      if (sandbox?.status === 'running') {
+        await handleSandboxStart();
+      }
     } catch (err) {
       setError(err instanceof ApiRequestError ? err.message : '回滚失败');
     } finally {
@@ -893,22 +992,109 @@ export default function Workspace() {
           {gitMsg ? (
             <div className="border-b border-slate-100 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600">{gitMsg}</div>
           ) : null}
+          {sandboxRunning && adminUrl ? (
+            <div className="flex flex-wrap items-center gap-2 border-b border-indigo-100 bg-indigo-50 px-3 py-1.5 text-[11px] text-indigo-800">
+              <span className="font-medium">后台 CMS：</span>
+              <a href={adminUrl} target="_blank" rel="noreferrer" className="underline">
+                {adminUrl} ↗
+              </a>
+              <span className="text-indigo-400">·</span>
+              <span>管理员口令</span>
+              <code className="rounded bg-white px-1.5 py-0.5 font-mono text-indigo-900">
+                {sandbox?.adminPassword ? sandbox.adminPassword : '••••••••-••••••••'}
+              </code>
+              {sandbox?.adminPassword ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(sandbox.adminPassword ?? '');
+                    setNotice('已复制管理员口令');
+                  }}
+                  className="rounded border border-indigo-200 bg-white px-1.5 py-0.5 hover:bg-indigo-100"
+                >
+                  复制
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="flex-1 overflow-hidden p-3">
             {rightTab === 'preview' ? (
               version ? (
-                <div className="h-full">
-                  <iframe
-                    title="应用预览"
-                    sandbox="allow-scripts allow-forms allow-modals allow-popups"
-                    srcDoc={previewDoc}
-                    className={
-                      viewport === 'mobile'
-                        ? 'mx-auto h-[calc(100vh-280px)] min-h-[520px] w-[390px] max-w-full rounded-xl border border-slate-200 bg-white'
-                        : 'h-[calc(100vh-280px)] min-h-[520px] w-full rounded-xl border border-slate-200 bg-white'
-                    }
-                  />
-                </div>
+                sandboxRunning ? (
+                  <div className="flex h-full flex-col">
+                    <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
+                      <span className="flex items-center gap-1">
+                        <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                        沙箱运行中 · v{sandbox?.versionNo ?? version.versionNo}
+                      </span>
+                      <a
+                        href={sandbox.url ?? '#'}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-mono text-slate-700 underline hover:text-slate-900"
+                      >
+                        {sandbox.url}
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewNonce((n) => n + 1)}
+                        className="rounded border border-slate-200 bg-white px-1.5 py-0.5 hover:bg-slate-100"
+                      >
+                        刷新
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSandboxStop()}
+                        disabled={sandboxBusy === 'stop'}
+                        className="rounded border border-slate-200 bg-white px-1.5 py-0.5 hover:bg-slate-100 disabled:opacity-50"
+                      >
+                        {sandboxBusy === 'stop' ? '停止中…' : '停止'}
+                      </button>
+                    </div>
+                    <iframe
+                      key={`${sandbox.url}-${previewNonce}`}
+                      title="应用预览"
+                      src={sandbox.url ?? undefined}
+                      className={
+                        viewport === 'mobile'
+                          ? 'mx-auto h-[calc(100vh-320px)] min-h-[480px] w-[390px] max-w-full rounded-xl border border-slate-200 bg-white'
+                          : 'h-[calc(100vh-320px)] min-h-[480px] w-full flex-1 rounded-xl border border-slate-200 bg-white'
+                      }
+                    />
+                  </div>
+                ) : (
+                  <div className="flex h-[420px] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-slate-200 text-sm text-slate-500">
+                    {sandbox?.status === 'starting' ? (
+                      <span className="flex items-center gap-2">
+                        <SandboxIcon /> 正在启动应用容器…
+                      </span>
+                    ) : (
+                      <>
+                        <p className="font-medium text-slate-700">
+                          {sandbox?.status === 'error' ? '应用启动失败' : '沙箱未运行'}
+                        </p>
+                        {sandbox?.lastError || sandboxMsg ? (
+                          <pre className="max-w-[92%] whitespace-pre-wrap break-all rounded-lg bg-red-50 px-3 py-2 text-left text-[11px] leading-relaxed text-red-700">
+                            {sandboxMsg ?? sandbox?.lastError}
+                          </pre>
+                        ) : (
+                          <p className="text-xs text-slate-400">
+                            点击下方按钮启动独立沙箱容器（每应用独立端口，可运行完整前后端与后台 CMS）
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleSandboxStart()}
+                          disabled={sandboxBusy === 'start' || active}
+                          className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+                        >
+                          {sandboxBusy === 'start' ? '启动中…' : sandbox?.status === 'error' ? '重新启动' : '启动沙箱'}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )
               ) : (
                 <div className="flex h-[420px] items-center justify-center rounded-xl border border-dashed border-slate-200 text-sm text-slate-400">
                   {active ? '生成完成后这里会自动出现预览…' : '还没有可预览的版本'}

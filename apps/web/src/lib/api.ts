@@ -11,6 +11,7 @@ import type {
   ProjectListResponse,
   ProjectVersionDto,
   PublishResponse,
+  SandboxInfo,
   SessionBootstrapResponse,
   SpecRunResponse,
   VersionsResponse,
@@ -207,6 +208,30 @@ export function publishProject(projectId: string): Promise<PublishResponse> {
 
 export function unpublishProject(projectId: string): Promise<void> {
   return request<void>(`/api/projects/${encodeURIComponent(projectId)}/publish`, { method: 'DELETE' });
+}
+
+// ---------------- 应用运行时沙箱（T15：独立容器 + 独立端口预览） ----------------
+
+export interface SandboxStartResponse {
+  ok: boolean;
+  error: string | null;
+  sandbox: SandboxInfo;
+}
+
+export function getSandbox(projectId: string): Promise<SandboxInfo> {
+  return request<SandboxInfo>(`/api/projects/${encodeURIComponent(projectId)}/sandbox`);
+}
+
+export function startSandbox(projectId: string): Promise<SandboxStartResponse> {
+  return request<SandboxStartResponse>(`/api/projects/${encodeURIComponent(projectId)}/sandbox/start`, {
+    method: 'POST',
+  });
+}
+
+export function stopSandbox(projectId: string): Promise<{ ok: boolean; sandbox: SandboxInfo }> {
+  return request<{ ok: boolean; sandbox: SandboxInfo }>(`/api/projects/${encodeURIComponent(projectId)}/sandbox/stop`, {
+    method: 'POST',
+  });
 }
 
 // ---------------- BYOK / Git ----------------
