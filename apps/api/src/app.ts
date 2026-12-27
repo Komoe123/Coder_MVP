@@ -119,8 +119,8 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
       const runService = opts.runService;
       await registerRunRoutes(instance, { runService, config: opts.config });
       await registerVersionRoutes(instance, { db: runService.db });
-      await registerPublishRoutes(instance, { db: runService.db });
-      await registerPublicSiteRoutes(instance, { db: runService.db });
+      await registerPublishRoutes(instance, { db: runService.db, runService, config: opts.config });
+      await registerPublicSiteRoutes(instance, { db: runService.db, runService, config: opts.config });
       await registerSettingsRoutes(instance, { config: opts.config });
       await registerGitRoutes(instance, { db: runService.db, config: opts.config });
       await registerSandboxRoutes(instance, { runService, config: opts.config });

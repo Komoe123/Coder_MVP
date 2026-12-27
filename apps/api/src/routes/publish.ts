@@ -4,12 +4,17 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { PublishResponse } from '@atoms/shared';
 import type { DbHandle } from '../db/client.js';
+import type { AppConfig } from '../lib/config.js';
 import * as schema from '../db/schema.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { PUBLISH_CSP, buildPublishedHtml } from '../lib/publishHtml.js';
+import type { RunService } from '../jobs/runService.js';
 
 export interface PublishRouteDeps {
   db: DbHandle;
+  /** T17：发布指向运行中的沙箱容器（不再做静态快照）；未传时退化为旧静态快照模式（仅单测） */
+  runService?: RunService;
+  config?: AppConfig;
 }
 
 const uuidSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
@@ -118,6 +123,19 @@ export async function registerPublishRoutes(app: FastifyInstance, deps: PublishR
       .set({ slug, publishedVersion: version.versionNo, publishedAt: now, updatedAt: now })
       .where(eq(schema.projects.id, projectId));
 
+    // T17：发布指向运行中的沙箱容器 —— 发布即把当前版本起成容器（失败不阻止发布记录，但返回提示交由前端展示）
+    if (deps.runService && deps.config?.sandboxEnabled) {
+      const sandboxResult = await deps.runService.sandbox
+        .start(projectId, visitorId, version.versionNo)
+        .catch((err: unknown) => ({
+          ok: false,
+          errorMessage: err instanceof Error ? err.message : '沙箱启动失败',
+        }));
+      if (sandboxResult.ok) {
+        await deps.runService.sandbox.touch(projectId);
+      }
+    }
+
     const body: PublishResponse = {
       slug,
       url: `/p/${slug}`,
@@ -139,13 +157,22 @@ export async function registerPublishRoutes(app: FastifyInstance, deps: PublishR
       .update(schema.projects)
       .set({ publishedVersion: null, publishedAt: null, updatedAt: new Date() })
       .where(eq(schema.projects.id, projectId));
+    // 取消发布：回收容器（保留源码目录与数据 schema，再次发布可立即重建）
+    if (deps.runService) {
+      await deps.runService.sandbox.stop(projectId).catch(() => undefined);
+    }
     reply.code(204).send();
   });
 }
 
-/** 公开路由 GET /p/:slug：匿名可访问，响应带 CSP sandbox（不透明源，与主站隔离） */
+/**
+ * 公开路由 GET /p/:slug：
+ * - T17 模式（有 runService）：匿名可访问的「发布入口」——沙箱在跑则 302 到该应用的独立端口（独立源）；
+ *   沙箱已空闲回收时返回一个说明页，提示应用正在休眠（避免自动拉起容器消耗资源）。
+ * - 旧静态快照模式（无 runService，仅单测/兼容）：内联返回 published_sites.files 并带 CSP sandbox。
+ */
 export async function registerPublicSiteRoutes(app: FastifyInstance, deps: PublishRouteDeps): Promise<void> {
-  const { db } = deps;
+  const { db, runService } = deps;
 
   app.get('/p/:slug', async (request, reply) => {
     const params = request.params as { slug?: string };
@@ -162,6 +189,38 @@ export async function registerPublicSiteRoutes(app: FastifyInstance, deps: Publi
         .send('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>404</title></head><body style="font-family:sans-serif;padding:48px;text-align:center;color:#334155"><h1>404</h1><p>这个页面不存在或已取消发布。</p></body></html>');
       return;
     }
+
+    if (runService) {
+      const record = await runService.sandbox.getRecord(row.projectId);
+      if (!record) {
+        // 旧发布快照（沙箱记录已不存在）：仍按静态快照展示，保持向后兼容
+        reply
+          .code(200)
+          .header('Content-Type', 'text/html; charset=utf-8')
+          .header('Content-Security-Policy', PUBLISH_CSP)
+          .header('X-Content-Type-Options', 'nosniff')
+          .header('Referrer-Policy', 'no-referrer')
+          .header('Cache-Control', 'no-store')
+          .send(buildPublishedHtml(row.files));
+        return;
+      }
+      // 若是「精确版本发布」（publishedVersion != currentVersion）则需按快照版本启动
+      const live = await runService.ensurePublishedLive(row.projectId, row.visitorId, record, row.versionNo);
+      if (live) {
+        reply.header('Cache-Control', 'no-store');
+        return reply.redirect(runService.sandboxUrl(live.port), 302);
+      }
+      reply
+        .code(200)
+        .header('Content-Type', 'text/html; charset=utf-8')
+        .header('Referrer-Policy', 'no-referrer')
+        .header('Cache-Control', 'no-store')
+        .send(
+          buildSleepingPage(row.title, row.slug),
+        );
+      return;
+    }
+
     reply
       .code(200)
       .header('Content-Type', 'text/html; charset=utf-8')
@@ -171,4 +230,9 @@ export async function registerPublicSiteRoutes(app: FastifyInstance, deps: Publi
       .header('Cache-Control', 'no-store')
       .send(buildPublishedHtml(row.files));
   });
+}
+
+function buildSleepingPage(title: string, slug: string): string {
+  const safeTitle = title.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c] ?? c);
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle} · 休眠中</title></head><body style="font-family:system-ui,sans-serif;background:#f8fafc;color:#334155;margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh"><div style="max-width:420px;padding:32px;text-align:center"><h1 style="font-size:20px;color:#0f172a">${safeTitle}</h1><p style="font-size:14px;line-height:1.7">这个应用当前处于空闲休眠状态（超过设定时间未访问会自动停止以节省资源）。</p><p style="font-size:12px;color:#64748b">页面地址：<code>/p/${slug}</code> · 访问者可在工作台点击「启动沙箱」重新唤醒。</p></div></body></html>`;
 }
