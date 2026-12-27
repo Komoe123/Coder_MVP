@@ -45,3 +45,35 @@ export interface HealthResponse {
   };
   ts: string;
 }
+
+export type ProjectStatus = 'draft' | 'building' | 'ready' | 'failed';
+
+export interface Project {
+  id: string;
+  title: string;
+  idea: string;
+  status: ProjectStatus;
+  currentVersion: number;
+  slug: string | null;
+  publishedVersion: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateProjectInput {
+  idea: string;
+  title?: string;
+}
+
+export interface UpdateProjectInput {
+  title: string;
+}
+
+export interface ProjectListResponse {
+  data: Project[];
+}
+
+export interface SessionBootstrapResponse {
+  ok: boolean;
+  accessRequired: boolean;
+}

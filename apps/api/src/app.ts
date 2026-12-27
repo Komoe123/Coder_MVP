@@ -3,23 +3,37 @@ import Fastify, {
   type FastifyInstance,
   type FastifyServerOptions,
 } from 'fastify';
+import cookie from '@fastify/cookie';
 import type { ApiError } from '@atoms/shared';
 import type { AppConfig } from './lib/config.js';
+import { HttpError } from './lib/errors.js';
+import {
+  VISITOR_COOKIE,
+  VISITOR_COOKIE_MAX_AGE,
+  generateVisitorToken,
+  hashVisitorToken,
+  isSecureBaseUrl,
+} from './lib/session.js';
+import type { AppRepos } from './repos/index.js';
 import { registerHealthRoutes, type HealthDeps } from './routes/health.js';
+import { registerProjectRoutes } from './routes/projects.js';
+import { registerSessionRoutes } from './routes/session.js';
 
-/** 日志脱敏规则：T1 先行，T10 的 BYOK Key 头也在其中 */
+/** 日志脱敏规则：T1 先行，T10 的 BYOK Key / T12 的 Git Token 也在其中 */
 export const LOG_REDACT_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',
   'req.headers["x-byok-key"]',
+  'req.headers["x-git-token"]',
   'res.headers["set-cookie"]',
   'authorization',
   'cookie',
 ];
 
 export interface BuildAppOptions {
-  config: Pick<AppConfig, 'logLevel' | 'sessionSecret'>;
+  config: Pick<AppConfig, 'logLevel' | 'sessionSecret' | 'appBaseUrl'>;
   checkDb: HealthDeps['checkDb'];
+  repos: AppRepos;
   /** 测试时传 false 关日志；不传则使用生产日志配置 */
   logger?: FastifyServerOptions['logger'];
 }
@@ -41,16 +55,45 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
     reply.header('x-request-id', String(request.id));
   });
 
-  app.setErrorHandler((error: FastifyError, request, reply) => {
+  await app.register(cookie);
+  app.decorateRequest('visitorId', null);
+
+  // 访客会话：/api/* 请求若没有有效 Cookie，则签发新的匿名访客令牌（库里只存哈希），并挂到 request.visitorId
+  app.addHook('onRequest', async (request, reply) => {
+    if (!request.url.startsWith('/api/')) return;
+
+    const existing = request.cookies[VISITOR_COOKIE];
+    let visitorId: string | null = null;
+    if (existing) {
+      visitorId = await opts.repos.visitors.findIdByTokenHash(hashVisitorToken(existing));
+    }
+    if (!visitorId) {
+      const token = generateVisitorToken();
+      visitorId = await opts.repos.visitors.create(hashVisitorToken(token));
+      reply.setCookie(VISITOR_COOKIE, token, {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+        maxAge: VISITOR_COOKIE_MAX_AGE,
+        secure: isSecureBaseUrl(opts.config.appBaseUrl),
+      });
+    }
+    request.visitorId = visitorId;
+  });
+
+  app.setErrorHandler((error: FastifyError | HttpError, request, reply) => {
+    if (error instanceof HttpError) {
+      request.log.warn({ code: error.code, statusCode: error.statusCode }, error.message);
+      reply.code(error.statusCode).send({ code: error.code, message: error.message } satisfies ApiError);
+      return;
+    }
     request.log.error({ err: error }, 'unhandled request error');
-    const status =
-      typeof error.statusCode === 'number' && error.statusCode >= 400 && error.statusCode < 500
-        ? error.statusCode
-        : 500;
+    const rawStatus = typeof error.statusCode === 'number' ? error.statusCode : 500;
+    const status = rawStatus >= 400 && rawStatus < 500 ? rawStatus : 500;
     const body: ApiError =
       status === 500
         ? { code: 'INTERNAL', message: '服务内部错误，请稍后重试' }
-        : { code: status === 404 ? 'NOT_FOUND' : 'INTERNAL', message: error.message };
+        : { code: status === 404 ? 'NOT_FOUND' : 'VALIDATION_FAILED', message: error.message };
     reply.code(status).send(body);
   });
 
@@ -61,6 +104,8 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
 
   await app.register(async (instance) => {
     await registerHealthRoutes(instance, { checkDb: opts.checkDb });
+    await registerSessionRoutes(instance);
+    await registerProjectRoutes(instance, { projects: opts.repos.projects });
   });
 
   return app;

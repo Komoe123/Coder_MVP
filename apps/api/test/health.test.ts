@@ -1,11 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { LOG_REDACT_PATHS, buildApp } from '../src/app.js';
+import { InMemoryVisitorsRepo } from '../src/repos/visitors.js';
+import { InMemoryProjectsRepo } from '../src/repos/projects.js';
 
-const baseConfig = { logLevel: 'silent' as const, sessionSecret: 's'.repeat(32) };
+const baseConfig = {
+  logLevel: 'silent' as const,
+  sessionSecret: 's'.repeat(32),
+  appBaseUrl: 'http://localhost:8080',
+};
 
 async function makeApp(checkDb: () => Promise<boolean>): Promise<FastifyInstance> {
-  return buildApp({ config: baseConfig, checkDb, logger: false });
+  return buildApp({
+    config: baseConfig,
+    checkDb,
+    repos: { visitors: new InMemoryVisitorsRepo(), projects: new InMemoryProjectsRepo() },
+    logger: false,
+  });
 }
 
 describe('GET /healthz', () => {
@@ -17,6 +28,7 @@ describe('GET /healthz', () => {
     expect(body).toMatchObject({ ok: true, version: '0.1.0', checks: { db: 'up' } });
     expect(typeof body.uptimeMs).toBe('number');
     expect(typeof body.ts).toBe('string');
+    expect(res.headers['set-cookie']).toBeUndefined();
     await app.close();
   });
 
@@ -42,7 +54,7 @@ describe('GET /healthz', () => {
 describe('通用错误处理', () => {
   it('未知路由 → 404 且返回统一 { code: NOT_FOUND, message }', async () => {
     const app = await makeApp(async () => true);
-    const res = await app.inject({ method: 'GET', url: '/api/does-not-exist' });
+    const res = await app.inject({ method: 'GET', url: '/healthz-not-found' });
     expect(res.statusCode).toBe(404);
     expect(res.json()).toMatchObject({ code: 'NOT_FOUND' });
     await app.close();
@@ -50,7 +62,7 @@ describe('通用错误处理', () => {
 
   it('响应带 x-request-id，且不泄露内部堆栈', async () => {
     const app = await makeApp(async () => true);
-    const res = await app.inject({ method: 'GET', url: '/api/does-not-exist' });
+    const res = await app.inject({ method: 'GET', url: '/healthz-not-found' });
     expect(res.headers['x-request-id']).toBeTruthy();
     expect(res.body).not.toMatch(/stack|at\s+\w+/i);
     await app.close();
@@ -58,12 +70,13 @@ describe('通用错误处理', () => {
 });
 
 describe('日志脱敏规则', () => {
-  it('覆盖 authorization / cookie / x-byok-key', () => {
+  it('覆盖 authorization / cookie / x-byok-key / x-git-token', () => {
     expect(LOG_REDACT_PATHS).toEqual(
       expect.arrayContaining([
         'req.headers.authorization',
         'req.headers.cookie',
         'req.headers["x-byok-key"]',
+        'req.headers["x-git-token"]',
       ]),
     );
   });

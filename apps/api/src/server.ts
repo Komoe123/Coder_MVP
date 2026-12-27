@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { config as loadDotenv } from 'dotenv';
 import { ConfigError, loadConfig } from './lib/config.js';
 import { createDb, type DbHandle } from './db/client.js';
+import { createPgRepos } from './repos/index.js';
 import { buildApp } from './app.js';
 
 // 本机直跑（pnpm dev / node dist/server.js）时读取仓库根目录的 .env；容器内由 env 注入、文件不存在则跳过
@@ -30,6 +31,7 @@ async function main(): Promise<void> {
   const app = await buildApp({
     config,
     checkDb: () => db.check(),
+    repos: createPgRepos(db),
   });
 
   let shuttingDown = false;

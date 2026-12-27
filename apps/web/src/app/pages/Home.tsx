@@ -1,14 +1,11 @@
-import { useEffect, useState } from 'react';
-import { fetchHealth, type HealthState } from '../../lib/api';
+import { useEffect, useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ApiRequestError, createProject, fetchHealth, type HealthState } from '../../lib/api';
 
 function HealthCard({ health }: { health: HealthState }) {
   const base = 'rounded-xl border p-4 text-sm';
   if (health.status === 'loading') {
-    return (
-      <div className={`${base} border-slate-200 bg-white text-slate-500`}>
-        正在检查服务状态…
-      </div>
-    );
+    return <div className={`${base} border-slate-200 bg-white text-slate-500`}>正在检查服务状态…</div>;
   }
   if (health.status === 'unreachable') {
     return (
@@ -37,7 +34,11 @@ function HealthCard({ health }: { health: HealthState }) {
 }
 
 export default function Home() {
+  const navigate = useNavigate();
   const [health, setHealth] = useState<HealthState>({ status: 'loading' });
+  const [idea, setIdea] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -45,11 +46,28 @@ export default function Home() {
     return () => controller.abort();
   }, []);
 
+  const trimmed = idea.trim();
+  const canSubmit = trimmed.length >= 4 && !submitting;
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!canSubmit) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const project = await createProject({ idea: trimmed });
+      navigate(`/projects/${project.id}`);
+    } catch (err) {
+      setError(err instanceof ApiRequestError ? err.message : '创建项目失败，请稍后重试');
+      setSubmitting(false);
+    }
+  }
+
   return (
     <div className="space-y-10">
       <section className="space-y-5">
         <div className="inline-flex items-center rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-500">
-          T1 工程骨架已就绪 · 生成流水线随 T3–T4 接入
+          无需注册登录 · 项目保存在当前浏览器
         </div>
         <h1 className="text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
           用一句话，
@@ -58,28 +76,31 @@ export default function Home() {
         </h1>
         <p className="max-w-xl text-sm leading-relaxed text-slate-600">
           描述你的想法，AI 小团队先出方案、再写代码，实时预览、对话迭代、一键发布。
-          无需注册登录。
         </p>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <form onSubmit={handleSubmit} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <textarea
             rows={3}
-            disabled
-            placeholder="例如：帮我做一个社区咖啡店官网，有菜单和预约表单（示例输入框 · T3 接入）"
-            className="w-full resize-none rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-500 outline-none placeholder:text-slate-400"
+            value={idea}
+            maxLength={4000}
+            onChange={(e) => setIdea(e.target.value)}
+            placeholder="例如：帮我做一个社区咖啡店官网，有菜单和预约表单"
+            className="w-full resize-none rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-800 outline-none transition focus:border-slate-400 focus:bg-white placeholder:text-slate-400"
           />
+          {error ? <p className="mt-2 text-xs text-red-600">{error}</p> : null}
           <div className="mt-3 flex items-center justify-between">
-            <span className="text-xs text-slate-400">输入能力将在 T3 接入</span>
+            <span className="text-xs text-slate-400">
+              {trimmed.length > 0 && trimmed.length < 4 ? '至少输入 4 个字' : '生成流水线将在 T3–T4 接入'}
+            </span>
             <button
-              type="button"
-              disabled
-              title="T3 接入"
-              className="cursor-not-allowed rounded-lg bg-slate-200 px-4 py-2 text-sm font-medium text-slate-500"
+              type="submit"
+              disabled={!canSubmit}
+              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
             >
-              开始构建
+              {submitting ? '正在创建…' : '开始构建'}
             </button>
           </div>
-        </div>
+        </form>
       </section>
 
       <section aria-label="服务状态" className="space-y-2">

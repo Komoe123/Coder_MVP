@@ -8,6 +8,20 @@
       "when": 1798368737018,
       "tag": "0000_next_riptide",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798372566261,
+      "tag": "0001_striped_wraith",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798372576259,
+      "tag": "0002_drop_t1_bootstrap",
+      "breakpoints": true
     }
   ]
 }
