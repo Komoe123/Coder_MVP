@@ -15,15 +15,20 @@ if [ ! -f .env ]; then
   exit 1
 fi
 
-set -a
-# shellcheck disable=SC1091
-. ./.env
-set +a
+# 只按行读取需要的键，不 source 整个 .env（避免值里有空格 / 特殊字符被 shell 解释）
+env_get() {
+  local key="$1"
+  local line
+  line="$(grep -E "^${key}=" .env | tail -1 || true)"
+  printf '%s' "${line#*=}" | tr -d '\r'
+}
 
 BACKUP_DIR="${BACKUP_DIR:-/opt/atoms-backups}"
 RETAIN_DAYS="${RETAIN_DAYS:-7}"
-PGUSER="${POSTGRES_USER:-atoms}"
-PGDB="${POSTGRES_DB:-atoms}"
+PGUSER="$(env_get POSTGRES_USER)"
+PGUSER="${PGUSER:-atoms}"
+PGDB="$(env_get POSTGRES_DB)"
+PGDB="${PGDB:-atoms}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 TARGET="${BACKUP_DIR}/atoms-${STAMP}.sql.gz"
 TMP="${TARGET}.part"
