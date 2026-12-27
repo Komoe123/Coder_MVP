@@ -156,12 +156,16 @@ export async function registerRunRoutes(app: FastifyInstance, deps: RunsRouteDep
 
     reply.hijack();
     const raw = reply.raw;
+    raw.socket?.setNoDelay(true);
     raw.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
+    // 立刻把响应头 + 首个注释块写出去：任何中间代理（nginx / 系统代理 / 企业网关）都能马上感知流已开始
+    raw.flushHeaders();
+    raw.write(': connected\n\n');
 
     let closed = false;
     let lastSent = afterSeq;

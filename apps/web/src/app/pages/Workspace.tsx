@@ -321,6 +321,32 @@ export default function Workspace() {
     }
   }
 
+  /**
+   * 从服务端拉取最新 run 并对齐本地状态。
+   * SSE 走代理/企业网关时可能被缓冲导致末端事件（spec_ready、awaiting_confirm）滞留，
+   * 轮询兜底保证界面最终一定与服务端一致。
+   */
+  async function syncRunFromServer(projectId: string): Promise<GenerationRunDto | null> {
+    try {
+      const latest = await api.getLatestRun(projectId);
+      if (!latest) return null;
+      setRun(latest);
+      if (latest.spec) setSpec(latest.spec);
+      setRunStatus(latest.status);
+      if (latest.status === 'awaiting_confirm' || latest.status === 'succeeded' || latest.status === 'failed' || latest.status === 'cancelled') {
+        closeStream();
+        if (latest.status === 'succeeded') {
+          await refreshData(projectId).catch(() => undefined);
+        } else if (latest.status === 'failed') {
+          setError('上次生成失败，可点击下方按钮重试');
+        }
+      }
+      return latest;
+    } catch {
+      return null;
+    }
+  }
+
   function subscribe(runId: string): void {
     closeStream();
     const es = new EventSource(`/api/runs/${runId}/events?after_seq=0`);
@@ -331,6 +357,10 @@ export default function Workspace() {
       } catch {
         /* 忽略坏事件 */
       }
+    };
+    es.onerror = () => {
+      // 断线或代理层异常：不关闭连接（浏览器会用 Last-Event-ID 自动续传），同时立即拉一次最新状态兜底
+      if (esRef.current === es && id) void syncRunFromServer(id);
     };
     es.addEventListener('end', () => {
       es.close();
@@ -406,7 +436,12 @@ export default function Workspace() {
           const st = latest.status;
           if (st === 'queued' || st === 'running' || st === 'awaiting_confirm') {
             setRunStatus(st);
-            subscribe(latest.id);
+            if (st === 'awaiting_confirm' && latest.spec) {
+              // 已出方案只等确认：无需再订阅历史事件流，直接展示确认卡片
+              setSpec(latest.spec);
+            } else {
+              subscribe(latest.id);
+            }
           } else {
             setRunStatus(st);
             if (st === 'failed') setError('上次生成失败，可点击下方按钮重试');
@@ -442,6 +477,30 @@ export default function Workspace() {
   }, [id]);
 
   const active = runStatus === 'queued' || runStatus === 'running';
+
+  // SSE 兜底：活跃期间（或等待确认但 spec 尚未到达）每 4 秒对账一次最新 run 状态，
+  // 防止代理/网关缓冲 SSE 时界面停在「AI 团队工作中…」；标签页重新可见时立即对账。
+  useEffect(() => {
+    if (!id) return;
+    const needSync = active || (runStatus === 'awaiting_confirm' && !spec);
+    if (!needSync) return;
+    const tick = (): void => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void syncRunFromServer(id);
+    };
+    const timer = window.setInterval(tick, 4000);
+    const onVisible = (): void => {
+      if (!document.hidden) tick();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, active, runStatus, spec]);
 
   // 生成成功后：若开启了「自动提交到 Git」，自动推一次当前版本
   useEffect(() => {
