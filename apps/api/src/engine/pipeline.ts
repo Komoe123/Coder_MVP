@@ -354,18 +354,25 @@ async function generateOneFile(
     const first = attempt === 0;
     text = '';
     let streamed = '';
-    const r = await collect(
-      provider,
-      req,
-      usage,
-      first
-        ? { onDelta: (delta) => emit({ type: 'delta', stage: 'code', file: path, text: delta }) }
-        : {
-            onDelta: (delta) => {
-              streamed += delta;
+    let r: { text: string; truncated: boolean };
+    try {
+      r = await collect(
+        provider,
+        req,
+        usage,
+        first
+          ? { onDelta: (delta) => emit({ type: 'delta', stage: 'code', file: path, text: delta }) }
+          : {
+              onDelta: (delta) => {
+                streamed += delta;
+              },
             },
-          },
-    );
+      );
+    } catch (err) {
+      // 网络/服务商在流式中途断开：先重试一次，第二次仍失败再抛出
+      if (attempt === 0 && err instanceof EngineError && err.code === 'PROVIDER_UNREACHABLE') continue;
+      throw err;
+    }
     text = r.text;
     truncated = r.truncated;
     if (!truncated && text.trim().length > 0) break;

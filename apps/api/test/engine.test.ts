@@ -160,6 +160,37 @@ describe('内置演示引擎跑通完整流水线', () => {
     expect(events.some((e) => e.type === 'repair')).toBe(true);
   });
 
+  it('模型流式中途中断（PROVIDER_UNREACHABLE）：单个文件生成自动重试一次后成功', async () => {
+    const base = new MockProvider('mock-builder-v1');
+    const events: BuildEvent[] = [];
+    const emit = (e: BuildEvent): void => {
+      events.push(e);
+    };
+    const { spec } = await pipeline.generateSpec(base, IDEA, emit);
+    const { plan } = await pipeline.generatePlan(base, IDEA, spec, emit);
+
+    let cssCalls = 0;
+    const flaky: LLMProvider = {
+      keySource: 'byok',
+      model: 'flaky-stream',
+      async *stream(req: LLMRequest) {
+        if (req.stage === 'css') {
+          cssCalls++;
+          if (cssCalls === 1) {
+            yield { text: 'body { color: red;' };
+            throw new EngineError('PROVIDER_UNREACHABLE', '模型流式响应中断，请重试');
+          }
+        }
+        yield* base.stream(req);
+      },
+    };
+
+    const { files } = await pipeline.generateFiles(flaky, { idea: IDEA, spec, plan }, emit);
+    expect(cssCalls).toBe(2);
+    expect(files['public/styles.css']).toContain('--primary');
+    expect(validateFiles(files)).toEqual([]);
+  });
+
   it('推理模型截断重试：plan 首次被 max_tokens 截断（finish_reason=length），带着精简提示重试后成功', async () => {
     const base = new MockProvider('mock-builder-v1');
     const events: BuildEvent[] = [];

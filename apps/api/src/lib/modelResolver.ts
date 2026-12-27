@@ -167,11 +167,16 @@ const defaultLookup: LookupFn = async (host) =>
  */
 export async function assertByokTargetResolvesPublic(baseUrl: string, lookupFn: LookupFn = defaultLookup): Promise<void> {
   const host = new URL(baseUrl).hostname.toLowerCase();
-  let addresses: Array<{ address: string }>;
-  try {
-    addresses = await lookupFn(host);
-  } catch {
-    throw new HttpError(400, 'BASE_URL_NOT_ALLOWED', `Base URL 的域名 ${host} 无法解析，请检查是否填写正确`);
+  let addresses: Array<{ address: string }> = [];
+  // DNS 偶发抖动（EAI_AGAIN / 超时）时重试几次，避免把瞬时解析失败当成「域名错误」拒绝整次请求
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      addresses = await lookupFn(host);
+      if (addresses.length > 0) break;
+    } catch {
+      addresses = [];
+    }
+    if (attempt < 2) await new Promise((r) => setTimeout(r, 200 * (attempt + 1)));
   }
   if (addresses.length === 0) {
     throw new HttpError(400, 'BASE_URL_NOT_ALLOWED', `Base URL 的域名 ${host} 无法解析，请检查是否填写正确`);

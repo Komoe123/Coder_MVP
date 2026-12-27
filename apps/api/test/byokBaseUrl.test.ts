@@ -115,4 +115,15 @@ describe('BYOK Base URL：不设域名白名单，保留 https 与 SSRF 防护',
       code: 'BASE_URL_NOT_ALLOWED',
     });
   });
+
+  it('DNS 偶发抖动：前两次解析失败、第三次成功 → 允许通过', async () => {
+    let calls = 0;
+    const flaky = async () => {
+      calls++;
+      if (calls < 3) throw new Error('EAI_AGAIN');
+      return [{ address: '8.8.8.8', family: 4 }];
+    };
+    await expect(assertByokTargetResolvesPublic('https://api.deepseek.com/v1', flaky)).resolves.toBeUndefined();
+    expect(calls).toBe(3);
+  });
 });
