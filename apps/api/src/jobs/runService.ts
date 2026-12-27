@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type {
   BuildEvent,
   BuildPlan,
@@ -15,7 +15,7 @@ import * as schema from '../db/schema.js';
 import type { AppConfig } from '../lib/config.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { EngineError, addUsage, zeroUsage, type LLMUsage } from '../engine/types.js';
-import { resolvePlatformModel, type ResolvedModel } from '../lib/modelResolver.js';
+import type { ResolvedModel } from '../lib/modelResolver.js';
 import * as pipeline from '../engine/pipeline.js';
 
 type RunRow = typeof schema.generationRuns.$inferSelect;
@@ -70,12 +70,6 @@ export function toVersionDto(row: VersionRow): ProjectVersionDto {
   };
 }
 
-export function startOfUtcDay(now = new Date()): Date {
-  const d = new Date(now);
-  d.setUTCHours(0, 0, 0, 0);
-  return d;
-}
-
 /**
  * 生成运行服务：DB 持久化 + 进程内调度队列（并发槽）+ 事件日志 + SSE 订阅广播。
  * 单实例够用；以后多副本时把调度器换成外部队列即可（事件日志 / 状态机不变）。
@@ -113,7 +107,7 @@ export class RunService {
     return { failedRuns: stale.length };
   }
 
-  // ---------------- 配额辅助查询 ----------------
+  // ---------------- 并发辅助查询 ----------------
 
   async hasActiveRun(visitorId: string): Promise<boolean> {
     const rows = await this.db.orm
@@ -122,33 +116,6 @@ export class RunService {
       .where(and(eq(schema.generationRuns.visitorId, visitorId), inArray(schema.generationRuns.status, ACTIVE_STATUSES)))
       .limit(1);
     return rows.length > 0;
-  }
-
-  async countVisitorRunsToday(visitorId: string, kind: RunKind): Promise<number> {
-    const rows = await this.db.orm
-      .select({ c: sql<number>`count(*)::int` })
-      .from(schema.generationRuns)
-      .where(
-        and(
-          eq(schema.generationRuns.visitorId, visitorId),
-          eq(schema.generationRuns.kind, kind),
-          gte(schema.generationRuns.createdAt, startOfUtcDay()),
-        ),
-      );
-    return rows[0]?.c ?? 0;
-  }
-
-  async countPlatformRunsToday(): Promise<number> {
-    const rows = await this.db.orm
-      .select({ c: sql<number>`count(*)::int` })
-      .from(schema.generationRuns)
-      .where(
-        and(
-          eq(schema.generationRuns.keySource, 'platform'),
-          gte(schema.generationRuns.createdAt, startOfUtcDay()),
-        ),
-      );
-    return rows[0]?.c ?? 0;
   }
 
   // ---------------- 创建 / 确认 / 取消 ----------------
@@ -213,13 +180,10 @@ export class RunService {
     if (run.kind !== 'initial' || run.status !== 'awaiting_confirm') {
       throw new HttpError(409, 'RUN_IN_PROGRESS', '当前状态不可确认');
     }
-    let model = this.models.get(runId);
-    if (!model && run.keySource === 'platform') {
-      model = resolvePlatformModel(this.config);
-      this.models.set(runId, model);
-    }
+    // 自带 Key 只在内存中保留到本次 run 结束；服务重启或过期后必须重新发起
+    const model = this.models.get(runId);
     if (!model) {
-      throw new HttpError(409, 'PROVIDER_AUTH_FAILED', '自带 Key 会话已过期，请重新生成方案');
+      throw new HttpError(409, 'API_KEY_REQUIRED', '自带 API Key 会话已过期，请重新生成方案');
     }
     await this.db.orm
       .update(schema.generationRuns)
@@ -397,10 +361,9 @@ export class RunService {
         await this.markFailed(runId, row.projectId, 'NOT_FOUND', '项目不存在');
         return;
       }
-      const model =
-        this.models.get(runId) ?? (row.keySource === 'platform' ? resolvePlatformModel(this.config) : null);
+      const model = this.models.get(runId);
       if (!model) {
-        await this.markFailed(runId, row.projectId, 'PROVIDER_AUTH_FAILED', '自带 Key 会话已过期，请重新发起');
+        await this.markFailed(runId, row.projectId, 'API_KEY_REQUIRED', '自带 API Key 会话已过期，请重新发起');
         return;
       }
       this.models.set(runId, model);

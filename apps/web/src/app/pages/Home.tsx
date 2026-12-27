@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ApiRequestError, createProject, fetchHealth, type HealthState } from '../../lib/api';
+import { getActiveByok, listByokEntries } from '../../lib/settings';
 
 function HealthCard({ health }: { health: HealthState }) {
   const base = 'rounded-xl border p-4 text-sm';
@@ -48,6 +49,8 @@ export default function Home() {
 
   const trimmed = idea.trim();
   const canSubmit = trimmed.length >= 4 && !submitting;
+  const byokCount = listByokEntries().length;
+  const activeByok = getActiveByok();
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -78,6 +81,27 @@ export default function Home() {
           描述你的想法，AI 小团队先出方案、再写代码，实时预览、对话迭代、一键发布。
         </p>
 
+        {byokCount === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+            <span>
+              本平台不提供平台额度：<b>必须使用你自己的大模型 API Key</b>（OpenAI 兼容服务商，可配置多个，Key 只存本机）。
+            </span>
+            <Link to="/settings" className="rounded-md border border-amber-300 bg-white px-2.5 py-1 font-medium text-amber-800 hover:bg-amber-100">
+              去设置 API Key →
+            </Link>
+          </div>
+        ) : (
+          <p className="text-xs text-slate-500">
+            已配置 {byokCount} 个模型配置，当前使用：
+            <span className="font-mono text-slate-700">{activeByok ? `${activeByok.providerId} · ${activeByok.model}` : '-'}</span>
+            （使用你自己的 API Key，
+            <Link to="/settings" className="underline hover:text-slate-700">
+              管理
+            </Link>
+            ）
+          </p>
+        )}
+
         <form onSubmit={handleSubmit} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <textarea
             rows={3}
@@ -90,7 +114,11 @@ export default function Home() {
           {error ? <p className="mt-2 text-xs text-red-600">{error}</p> : null}
           <div className="mt-3 flex items-center justify-between">
             <span className="text-xs text-slate-400">
-              {trimmed.length > 0 && trimmed.length < 4 ? '至少输入 4 个字' : '生成流水线将在 T3–T4 接入'}
+              {trimmed.length > 0 && trimmed.length < 4
+                ? '至少输入 4 个字'
+                : activeByok
+                  ? `将使用你的 Key：${activeByok.model}`
+                  : '创建项目后需先到设置页填写 API Key 才能生成'}
             </span>
             <button
               type="submit"

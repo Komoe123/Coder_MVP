@@ -2,8 +2,8 @@ import type { BuildPlan, BuildSpec } from '@atoms/shared';
 import type { LLMChunk, LLMProvider, LLMRequest } from './types.js';
 
 /**
- * 内置演示引擎（离线 Mock Provider）：
- * - 平台未配置真实模型 Key 时（PLATFORM_PROVIDER=mock）用它把整条流水线跑通；
+ * 离线演示引擎（Mock Provider，仅用于单测 / 流水线自测）：
+ * - MVP 运行时只接受用户自带 API Key（BYOK），不会走这里；本文件只作为测试替身，验证流水线逻辑；
  * - 输出是真实可运行的 HTML/CSS/JS（带 hash 路由、appStore 增删、响应式），便于演示与评测；
  * - 不依赖任何网络。
  */
@@ -507,7 +507,7 @@ function mockJs(req: LLMRequest): string {
 }
 
 export class MockProvider implements LLMProvider {
-  readonly keySource = 'platform' as const;
+  readonly keySource = 'byok' as const;
 
   constructor(public readonly model: string) {}
 

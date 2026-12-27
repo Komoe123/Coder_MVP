@@ -1,7 +1,8 @@
-# Atoms 式 AI 应用构建器 · MVP 方案（v0.6 · 自建云服务器 · 无登录 · 自带 Key · 内置 Git MCP）
+# Atoms 式 AI 应用构建器 · MVP 方案（v0.7 · 自建云服务器 · 无登录 · 仅自带 Key·可多 Key 切换 · 内置 Git MCP）
 
-> 对标站点：https://atoms.dev/ ｜ 方案：秦筑 ｜ 日期：2026-12-27 ｜ 状态：M0 已开工（T1 工程骨架已落地，并已本地提交 Git）
+> 对标站点：https://atoms.dev/ ｜ 方案：秦筑 ｜ 日期：2026-12-27 ｜ 状态：M0 已上线客户试用服务器（T1–T12 已实现，模型接入按 v0.7 改为纯 BYOK）
 > 标注约定：`[假设]` 未确认的前提；`[估算]` 未实测的数字，已写出估算依据。
+> v0.7 变更（相对 v0.6）：**取消平台额度 / 平台模型 / 每日次数与全局熔断**，MVP 只保留「用户自带 API Key（BYOK）」一条模型通路且**强制必填**；用户可在设置页配置**多份** BYOK 配置（不同服务商 / 不同 Key / 不同模型），在工作台随时切换当前使用哪一份；新增错误码 `API_KEY_REQUIRED`，删除 `QUOTA_EXCEEDED` / `QUOTA_GLOBAL_EXCEEDED`；环境变量删除 `PLATFORM_*` 与 `PLATFORM_DAILY_BUILD_CAP` / `VISITOR_DAILY_*`，`BYOK_ALLOWED_HOSTS` 改为启动必填并给出多家预设。平台自身不再持有任何大模型 Key，模型费用完全由用户服务商账户承担。
 > v0.6 变更：「提交源码到 Git」升级为**平台默认内置 Git MCP（`git_mcp`）** —— 用户只需在设置里填「平台 + 账户 + Token」，仓库由 `git_mcp` 自动创建（默认私有，`atoms-<slug>`）或复用，再 commit + push；不再要求用户填仓库地址与分支（可改的都是高级选项）。
 > v0.5 变更：新增「源码提交到 Git」—— 任一版本可一键提交并推送到用户指定的 Git 仓库（HTTPS + PAT，兼容 GitHub / GitLab / Gitee / 自建 Gitea），一次版本一个 commit，token 不落库不写日志；API 运行镜像已在 T1 预装 git；新增 M0-T12、`git_pushes` 表、`/api/projects/:id/git/push` 与 `GIT_ALLOWED_HOSTS` 白名单。
 > v0.4 变更（相对 v0.3）：部署形态改为**自有云服务器**（Docker Compose：Caddy + Node API + PostgreSQL），补上真正的后端——服务端生成编排、可恢复的 SSE 事件流、服务端访客会话与归属校验、平台模型 Key 放服务端环境变量、BYOK 经服务端透传（白名单防 SSRF）、服务端配额限流、每日备份。保留 v0.2/v0.3 的产品决策：不做登录账号、支持自带 API Key、生成物为多文件静态 Web 应用。
@@ -16,9 +17,10 @@
 - **生成物形态**：多文件静态 Web 应用（`index.html` + `styles.css` + `app.js`，原生 JS，零构建）。MVP 不给每个生成物起容器 / 独立数据库；「生成物 + 平台托管数据 API」列 M1 第一项（有了自有服务器后实现更直接）。
 - **平台架构**：React + Vite SPA ＋ **Node.js（Fastify + TypeScript）API** ＋ **PostgreSQL 16** ＋ **Caddy（自动 HTTPS）**，Docker Compose 单机部署在一台云服务器上。生成流水线在服务端执行，通过 SSE 把进度推给浏览器 —— **关掉页面任务不中断，重开可续看**。
 - **身份与隔离**：不做账号登录；首次访问由**服务端签发 HttpOnly 访客 Cookie**，项目 / 版本 / 发布归属在服务端强校验（不再是 v0.3 的「软隔离」）。试用可开启访问码，只放给你认可的人。
-- **模型接入双模式**：
-  - `平台额度`（默认）：平台自己的模型 Key 放在**服务端环境变量**里，客户端永远看不到。
-  - `自带 API Key`（BYOK，设置里可选）：用户填 API Key + 模型，请求经**服务端透传**到白名单内的服务商，解决 CORS 问题；Key **只存在于浏览器与单次请求内存中**，不落库、不记日志。
+- **模型接入（仅 BYOK，强制必填，可配多份）**：
+  - 平台**不设平台额度、不持有任何模型 Key**；用户必须填写自己的 OpenAI 兼容服务商 API Key 才能生成，费用由用户服务商账户承担。
+  - 设置页可添加**多份**模型配置（服务商 + 模型 + API Key + 可选显示名），随时设为当前；工作台顶部下拉框可切换「本次使用模型」。
+  - 请求经**服务端透传**到白名单内的服务商，解决 CORS 且不暴露任意 Base URL（防 SSRF）；Key **只存在于浏览器与单次请求内存中**，不落库、不记日志。
 - **源码提交到 Git（默认内置 Git MCP）**：平台自带 `git_mcp`（内置 MCP Server：`git_whoami` / `git_ensure_repo` / `git_commit_files` / `git_push`），用户不用配 MCP、不用填仓库地址 —— 设置里只填**平台 + 账户 + Token**；点「提交到 Git」由 `git_mcp` 自动在账号下创建（默认私有 `atoms-<slug>`）或复用仓库，把 `index.html` / `styles.css` / `app.js` / `README.md` 作为一次 commit 推送。Token 只存浏览器、随请求头透传，不落库、不写日志。
 - **明确不做**：登录注册 / 账号体系、每应用独立后端（容器沙箱 + 服务端业务代码 + 支付）、非 OpenAI 兼容协议（Anthropic / Gemini 原生）、GitHub OAuth 授权（账号 + Token 已由内置 git_mcp 完成建仓与推送）/ PR 管理 / 双向同步、8 个独立 Agent、市场调研、SEO / Ads Agent、Stripe 支付、视频 / 幻灯片 / 游戏生成、团队协作、订阅计费、可视化拖拽编辑器。
 - **预期节奏**：M0（可部署到云服务器给客户试用，含提交到 Git）约 **7–9 个开发日**（T1 工程骨架已完成），M1（生成物数据 API、示例库、诊断看板、移动端）再加 2–3 天 `[估算，AI 辅助开发口径，1–3 人全栈团队]`。
@@ -192,49 +194,51 @@
 - **资源策略**：图片用在线图源或内联 SVG / CSS 渐变；字体走系统字体栈。
 - **能力边界写进 prompt**：无真实支付、无真实邮件、无外部 API、无多用户实时同步；禁止写「假装有后端」的假登录 / 假支付。
 
-### 5.4 用户自带 API Key（BYOK）设计
+### 5.4 用户自带 API Key（BYOK，MVP 唯一模型通路，可配置多份）
 
-**模式与默认**
-- 双模式并存：`平台额度`（默认，无 Key 即用）与 `自带 Key`（设置页配置后启用）。工作台右上角一键切换，当前模式存本机 `localStorage`，后续 run 生效；已有项目不绑定模式。
-- 历史记录保留 `key_source` 与 `provider`，用户与开发者都能看清每次生成消耗的是谁的额度。
+**定位与默认**
+- MVP **不设平台额度、不持有平台模型 Key**：任何生成 / 迭代都必须携带用户自己的 API Key；未配置时前端直接引导到 `/settings`，后端返回 `400 API_KEY_REQUIRED`。
+- 一个浏览器可保存**多份**配置，每条 = `{ id, name?, providerId, model, apiKey, updatedAt }`；存本机 `localStorage`（`atoms.byok.v2 = { activeId, entries[] }`，旧版单 Key 的 `atoms.byok.v1` 读取时自动迁移为一条）。
+- 设置页可：添加一份（测试连接 → 添加并设为当前）、把任意一条设为当前、删除一条；工作台顶部有「本次使用模型」下拉框，可随时切换当前使用哪一份（生成中禁用切换）。
+- 历史记录保留 `key_source`（MVP 固定 `byok`）与 `provider`，便于统计每次生成用的是哪家服务商 / 哪个模型。
 
-**设置页 `/settings` — 自带 API Key 表单**
-- `服务商`（必选）：**服务端白名单内**的 OpenAI 兼容服务商（`BYOK_ALLOWED_HOSTS` 配置，含展示名、baseUrl 预设）。MVP 不放「任意 Base URL」输入框 —— 避免 SSRF，也避免用户填错地址把 Key 发到错误主机。
-- `API Key`（必填）：`type=password` 输入；保存后只显示脱敏形式 `sk-…abcd`（前 3 后 4），带 [显示] 与 [清除 Key]。
-- `模型名称`（必填）：手填，或点 [拉取模型] → 服务端代调该服务商 `GET /models` 返回列表后选择。
-- `[测试连接]`：服务端用表单里的 Key 代调 `GET /models`；404 / 405 时退回一次 `max_tokens=1` 的极小流式补全。返回三态：成功（含延迟与可用模型数）/ 失败（分类：Key 无效、限流、余额不足、服务商不可达）。
-- `[保存并启用]`：写入本机 `localStorage`（`atoms.byok.v1`）并切到 BYOK 模式；测试未通过允许「仍然保存」但标黄提示。
+**设置页 `/settings` — 模型接入表单（可多条）**
+- 已配置列表：每条显示 显示名 · 服务商 · 模型 · 脱敏 Key（前 3 后 4），带「当前使用」标记与 [设为当前] / [删除]。
+- 新增表单：`显示名称`（选填，默认「服务商 · 模型」）、`服务商`（**服务端白名单内**的 OpenAI 兼容服务商，由 `BYOK_ALLOWED_HOSTS` 配置）、`模型名称`（必填，手填）、`API Key`（必填，`type=password`）。
+- `[测试连接]`：服务端用表单里的 Key 代调该服务商 `GET /models`（失败分类：Key 无效、限流、余额不足、服务商不可达）。
+- `[添加并设为当前]`：写入本机列表并把新条目设为当前；允许未测试直接保存。
 
 **Key 的流转与边界（硬规则）**
-1. 浏览器 `localStorage`（`atoms.byok.v1 = { providerId, apiKey, model, updatedAt }`）是 Key 的唯一持久化位置；**服务端不落库、不写文件、不进日志 / 埋点 / 错误上报 / prompt / 导出 ZIP / 发布快照**。
-2. 每次 run 由浏览器在发起请求时通过请求头（如 `X-BYOK-Provider` / `X-BYOK-Model` / `X-BYOK-Key`）携带，服务端只在**该次 run 的内存**中使用，run 结束即丢弃；SSE 重连不重发 Key（BYOK 模式下若服务重启导致 run 中断，需用户重新发起）。
-3. 接口层统一脱敏：pino `redact` 屏蔽 `req.headers["x-byok-key"]`、`authorization`；错误体回显先过 `redact.ts`（去 `sk-` 类长串、`Bearer xxx`）再落库或展示。
-4. 服务端只允许向白名单主机发起请求：https、公网、禁止 IP 字面量内网段与元数据地址、禁止重定向到白名单外主机。
-5. 前端：设置页与工作台不加载第三方脚本；对话框检测到粘贴的 `sk-` 形态串时提示「请到设置页填写，不要发在对话里」；全站 CSP 禁内联脚本。
-6. 文案明示：「Key 只保存在本浏览器，清除浏览器数据或换设备需重填；建议使用设置了消费上限的 Key；共用电脑用完请清除」。仅对**平台模式**承诺关页不中断（因为 Key 不托管在服务端）。
+1. 浏览器 `localStorage` 是 Key 的唯一持久化位置；**服务端不落库、不写文件、不进日志 / 埋点 / 错误上报 / prompt / 导出 ZIP / 发布快照**。
+2. 每次 run 由浏览器在发起请求时通过请求头（`X-Byok-Provider` / `X-Byok-Model` / `X-Byok-Key`）携带，服务端只在**该次 run 的内存**中使用，run 结束即丢弃；SSE 重连不重发 Key（若服务重启导致 `awaiting_confirm` 阶段的 run 丢失内存模型，确认时会返回 `API_KEY_REQUIRED`，需重新生成方案）。
+3. 接口层统一脱敏：pino `redact` 屏蔽 `req.headers["x-byok-key"]`、`authorization`；错误体回显先过脱敏再展示。
+4. 服务端只允许向白名单主机发起请求：https、禁止任意 Base URL（服务商由管理员在 `BYOK_ALLOWED_HOSTS` 预设）。
+5. 前端：设置页与工作台不加载第三方脚本；全站 CSP 禁内联脚本。
+6. 文案明示：「Key 只保存在本浏览器，清除浏览器数据或换设备需重填；建议使用设置了消费上限的 Key；共用电脑用完请删除」。不承诺「关页任务不中断」（Key 不留存服务端，重启后需重新发起）。
 
 **协议与能力降级（只承诺 OpenAI 兼容）**
 - 请求形状：`POST {baseUrl}/chat/completions`，`Authorization: Bearer <key>`，`{ model, messages, stream: true, max_tokens, response_format?, stream_options? }`；响应按 SSE 解析 `data:` 帧直到 `[DONE]`，支持 abort。
 - `response_format: { type: 'json_object' }`：若返回 400 且报文提到 response_format → 自动去掉该字段重试一次，改为「提示词约束 + 容错解析」（剥 ``` 围栏、截取首个平衡 JSON 对象），仍失败按 `MODEL_OUTPUT_INVALID` 重试 1 次。
 - `stream_options: { include_usage: true }`：可能不被支持 → 400 时去掉重试；usage 缺失时 token 记 0 并标注「服务商未返回用量」。
 
-**配额与熔断规则（服务端统一校验，按模式分支）**
+**准入与限流（服务端统一校验；不设平台额度与每日次数）**
 
-| 约束 | 平台额度模式 | 自带 Key 模式 |
-|---|---|---|
-| 试用访问码 | 适用 | 适用 |
-| 每访客每日次数（首轮 3 / 迭代 10） | 适用 | **不适用** |
-| 每 IP 限流（如 30 次/小时） | 适用 | 适用（防脚本刷） |
-| 全局每日平台构建熔断（如 200 次/天） | 适用 | **不适用**（不消耗平台 token） |
-| 同访客并发 1；全局并发槽 3（超出排队） | 适用 | 适用 |
-| 单次 `max_tokens` / 文件体积上限 | 适用 | 适用 |
-| 用量记账 `generation_runs.key_source` | `platform` | `byok`（token 照记，不计平台成本） |
+| 约束 | MVP 规则 |
+|---|---|
+| 用户自带 API Key | **必填**；缺失 / 服务商不在白名单 / 缺模型名 → `400 API_KEY_REQUIRED` |
+| 试用访问码 | 可选（`TRIAL_ACCESS_CODE`），默认开启建议只发给目标客户 |
+| 每访客每日次数 | **不设**（不消耗平台 token） |
+| 全局每日平台构建熔断 | **不设** |
+| 每 IP 限流（默认 30 次/小时） | 适用（防脚本刷） |
+| 同访客并发 1；全局并发槽 3（超出排队） | 适用 |
+| 单次 `max_tokens` / 文件体积上限 | 适用 |
+| 用量记账 `generation_runs.key_source` | 固定 `byok`（token 照记，供用户排查与统计） |
 
 **错误归一化映射（用户可读中文）**
 
 | 来源信号 | 错误码 | 提示文案 |
 |---|---|---|
-| 本机每日超限 / 全局熔断 | `QUOTA_EXCEEDED` / `QUOTA_GLOBAL_EXCEEDED` | 「今日平台额度已用完」+ 建议切到自带 Key 或明天再来 |
+| 未填 Key / 未选服务商 / 缺模型名 / 会话过期 | `API_KEY_REQUIRED` | 「尚未填写大模型 API Key，请到设置页填写」/「自带 API Key 会话已过期，请重新生成方案」 |
 | 访问码错误 / 未提供 | `ACCESS_CODE_REQUIRED` | 「请输入试用访问码」 |
 | 服务商网络失败 / 连接拒绝 | `PROVIDER_UNREACHABLE` | 「无法连接模型服务商，请稍后重试或换服务商」 |
 | 401 / 403 | `PROVIDER_AUTH_FAILED` | 「API Key 无效或已过期，请到设置里检查」 |
@@ -544,16 +548,9 @@ APP_BASE_URL=https://your-domain.example
 DATABASE_URL=postgres://atoms:***@postgres:5432/atoms
 SESSION_SECRET=<32+ 字节随机串，用于签名 Cookie>
 
-# 平台默认模型（服务端持有，客户端不可见）
-PLATFORM_PROVIDER_LABEL=平台默认
-PLATFORM_BASE_URL=https://api.<provider>.example/v1
-PLATFORM_API_KEY=<平台模型 Key>
-PLATFORM_MODEL=<默认模型 id>
-PLATFORM_ALLOWED_MODELS=<模型 id 逗号分隔，供模型选择器展示>
-
-# BYOK：允许用户选择的 OpenAI 兼容服务商（白名单 = SSRF 防线）
-BYOK_ALLOWED_HOSTS=[{"id":"deepseek","label":"DeepSeek","baseUrl":"https://api.deepseek.com/v1"},{"id":"openrouter","label":"OpenRouter","baseUrl":"https://openrouter.ai/api/v1"}]
-# 说明：以上仅为格式示例，实际 baseUrl 以各服务商官方文档为准
+# BYOK：允许用户选择的 OpenAI 兼容服务商（必填；白名单 = SSRF 防线；用户可配多份 Key 并切换）
+BYOK_ALLOWED_HOSTS=[{"id":"deepseek","label":"DeepSeek","baseUrl":"https://api.deepseek.com/v1"},{"id":"openai","label":"OpenAI","baseUrl":"https://api.openai.com/v1"},{"id":"openrouter","label":"OpenRouter","baseUrl":"https://openrouter.ai/api/v1"},{"id":"siliconflow","label":"硅基流动","baseUrl":"https://api.siliconflow.cn/v1"},{"id":"moonshot","label":"Moonshot","baseUrl":"https://api.moonshot.cn/v1"}]
+# 说明：以上仅为格式示例，实际 baseUrl 以各服务商官方文档为准；MVP 不设平台模型（无 PLATFORM_* 变量）
 
 # 内置 Git MCP（T12）：允许的 Git 平台主机（逗号分隔），留空则关闭 Git 集成
 GIT_ALLOWED_HOSTS=github.com,gitlab.com,gitee.com
@@ -563,11 +560,8 @@ GIT_DEFAULT_VISIBILITY=private
 # 取不到账号昵称 / 邮箱时的 commit 作者兜底
 GIT_COMMIT_AUTHOR=Atoms Builder <builder@atoms.local>
 
-# 配额与并发
+# 并发 / 限流 / 试用准入（不设平台额度、不设每日次数与全局熔断）
 MAX_CONCURRENT_RUNS=3
-PLATFORM_DAILY_BUILD_CAP=200
-VISITOR_DAILY_INITIAL=3
-VISITOR_DAILY_ITERATE=10
 IP_HOURLY_RATE_LIMIT=30
 TRIAL_ACCESS_CODE=<可选；留空则不需要访问码>
 LOG_LEVEL=info
@@ -856,3 +850,10 @@ atoms-mvp/
 - **决策**：单台 2C4G 云服务器，三个容器（caddy / api / postgres），DB 当队列，进程内并发槽与事件广播；每日 `pg_dump` 异地备份。
 - **后果**：部署与排障简单、成本低；代价是单点、不可横向扩、重启时 running 中的 run 需重试。
 - **重评触发**：并发槽持续打满、需要零停机发布或 SLA 要求 > 99.9% → 拆 worker、上托管 PG 与队列（M2）。
+
+### ADR-006 取消平台额度：MVP 只做自带 API Key，且支持配置多个 Key
+- **背景**：客户试用阶段希望零平台模型成本、零平台 Key 托管责任；用户（企业 / 开发者）通常已有多个模型服务商的 Key，需要在不同模型间切换（如日常用便宜模型、复杂生成换强模型、主 Key 限流时切备用）。
+- **备选**：A. 平台额度 + BYOK 双模式（v0.4–v0.6）；B. 仅 BYOK 单 Key；C. 仅 BYOK 且本机可配多份 Key、随时切换（本决策）。
+- **决策**：选 C。服务端不持有任何模型 Key、不做每日次数 / 全局熔断（`QUOTA_*` 错误码与 `PLATFORM_*` 环境变量全部移除）；每次生成请求必须携带一组 `X-Byok-*` 头，缺失返回 `400 API_KEY_REQUIRED`。前端 `atoms.byok.v2` 保存 `entries[] + activeId`，设置页可添加多份、设为当前、删除；工作台顶部下拉切换本次使用模型；旧版 `atoms.byok.v1` 自动迁移。仍保留访问码（可选）、IP 限流、同访客并发 1、全局并发 3、`BYOK_ALLOWED_HOSTS` 白名单（启动必填）。
+- **后果**：平台零模型费用与零 Key 责任，用户可自由切换多家模型；代价是用户首次使用必须自备 Key（首页 / 工作台 / 设置页三处引导），且 Key 与配置只存在当前浏览器（换设备 / 清数据需重填，靠导出备份兜底）。
+- **重评触发**：客户量大且希望「开箱即用」→ M2 可加回平台额度（`key_source` 字段已预留，可平滑恢复双模式）。

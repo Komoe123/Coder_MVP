@@ -97,8 +97,8 @@ export const generationRuns = pgTable(
     kind: text('kind').notNull(),
     // queued | running | awaiting_confirm | succeeded | failed | cancelled
     status: text('status').notNull().default('queued'),
-    // platform | byok
-    keySource: text('key_source').notNull().default('platform'),
+    // MVP 仅 byok（用户自带 API Key）；保留字段用于扩展与统计
+    keySource: text('key_source').notNull().default('byok'),
     provider: text('provider'),
     model: text('model'),
     promptTokens: integer('prompt_tokens').notNull().default(0),

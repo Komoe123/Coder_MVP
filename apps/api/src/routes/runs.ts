@@ -8,7 +8,7 @@ import { HttpError, badRequest, notFound } from '../lib/errors.js';
 import { TRIAL_COOKIE, TRIAL_COOKIE_MAX_AGE, expectedTrialToken, isAccessGranted, verifyAccessCode } from '../lib/access.js';
 import { SlidingWindowLimiter } from '../lib/rateLimit.js';
 import { isSecureBaseUrl } from '../lib/session.js';
-import { resolveActiveModel, readModelHeaders, resolvePlatformModel } from '../lib/modelResolver.js';
+import { resolveActiveModel, readModelHeaders } from '../lib/modelResolver.js';
 import type { RunService } from '../jobs/runService.js';
 
 export interface RunsRouteDeps {
@@ -31,12 +31,12 @@ function parseUuid(raw: unknown, label: string): string {
   return r.data;
 }
 
-/** 模型通道（平台 / BYOK）+ 访问码 + IP 限流 + 每日配额 + 并发，创建 run 之前统一校验 */
+/** 访问码 + 自带 Key 校验 + IP 限流 + 并发，创建 run 之前统一校验（MVP 不设平台额度与每日次数） */
 async function precheckRun(
   request: FastifyRequest,
   deps: RunsRouteDeps,
   limiter: SlidingWindowLimiter,
-  kind: RunKind,
+  _kind: RunKind,
 ): Promise<{ visitorId: string; model: ReturnType<typeof resolveActiveModel> }> {
   const { runService, config } = deps;
   const visitorId = requireVisitorId(request);
@@ -45,15 +45,8 @@ async function precheckRun(
     throw new HttpError(403, 'ACCESS_CODE_REQUIRED', '请输入试用访问码');
   }
 
-  const modelHeaders = readModelHeaders(request.headers);
-  const keySource = modelHeaders.keySource === 'byok' ? 'byok' : 'platform';
-  // 解析模型（会校验 BYOK 白名单 / 字段），先于计数，避免无效请求占额度
-  const useHeaders = keySource === 'byok' ? modelHeaders : {};
-  if (keySource === 'platform') {
-    // 平台模式：固定用平台默认模型
-    void modelHeaders;
-  }
-  const model = resolveActiveModel(useHeaders, config);
+  // 必须先有用户自己的 API Key：未配置直接 400 API_KEY_REQUIRED，不进入排队
+  const model = resolveActiveModel(readModelHeaders(request.headers), config);
 
   if (!limiter.allow(request.ip)) {
     throw new HttpError(429, 'RATE_LIMITED', '操作太频繁，请稍后再试');
@@ -61,24 +54,6 @@ async function precheckRun(
 
   if (await runService.hasActiveRun(visitorId)) {
     throw new HttpError(409, 'RUN_IN_PROGRESS', '当前有正在进行的任务，请等待完成或先取消');
-  }
-
-  if (model.keySource === 'platform') {
-    const used = await runService.countVisitorRunsToday(visitorId, kind);
-    const limit = kind === 'initial' ? config.visitorDailyInitial : config.visitorDailyIterate;
-    if (used >= limit) {
-      throw new HttpError(
-        429,
-        'QUOTA_EXCEEDED',
-        kind === 'initial'
-          ? `今日生成次数已用完（每设备每天 ${limit} 次），可改用自带 API Key 或明天再来`
-          : `今日迭代次数已用完（每设备每天 ${limit} 次），可改用自带 API Key 或明天再来`,
-      );
-    }
-    const globalUsed = await runService.countPlatformRunsToday();
-    if (globalUsed >= config.platformDailyBuildCap) {
-      throw new HttpError(429, 'QUOTA_GLOBAL_EXCEEDED', '今日平台额度已用完，请明天再来，或到设置里改用自带 API Key');
-    }
   }
 
   return { visitorId, model };

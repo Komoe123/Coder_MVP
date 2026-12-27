@@ -27,20 +27,10 @@ const envSchema = z.object({
     .min(32, 'SESSION_SECRET 至少 32 个字符（可用 openssl rand -hex 32 生成）'),
   LOG_LEVEL: z.preprocess(emptyToUndefined, z.enum(LOG_LEVELS).default('info')),
 
-  // 平台模型：mock = 内置演示引擎（无需 Key，可离线跑通全流程）；openai = 任意 OpenAI 兼容服务商
-  PLATFORM_PROVIDER: z.preprocess(emptyToUndefined, z.enum(['mock', 'openai']).default('mock')),
-  PLATFORM_PROVIDER_LABEL: optionalStr,
-  PLATFORM_BASE_URL: optionalStr,
-  PLATFORM_API_KEY: optionalStr,
-  PLATFORM_MODEL: optionalStr,
-  PLATFORM_ALLOWED_MODELS: optionalStr,
-
   MAX_CONCURRENT_RUNS: intWithDefault(3, 1),
-  PLATFORM_DAILY_BUILD_CAP: intWithDefault(200, 0),
-  VISITOR_DAILY_INITIAL: intWithDefault(3, 0),
-  VISITOR_DAILY_ITERATE: intWithDefault(10, 0),
   IP_HOURLY_RATE_LIMIT: intWithDefault(30, 1),
   TRIAL_ACCESS_CODE: optionalStr,
+  // 必填：MVP 不设平台额度，模型一律走访客自带 API Key；这里是允许的服务商白名单（同时也是 SSRF 防线）
   BYOK_ALLOWED_HOSTS: optionalStr,
   GIT_ALLOWED_HOSTS: optionalStr,
   GIT_REPO_PREFIX: strWithDefault('atoms-'),
@@ -66,18 +56,7 @@ export interface AppConfig {
   logLevel: (typeof LOG_LEVELS)[number];
   version: string;
 
-  platform: {
-    mode: 'mock' | 'openai';
-    label: string;
-    baseUrl?: string;
-    apiKey?: string;
-    defaultModel: string;
-    allowedModels: string[];
-  };
   maxConcurrentRuns: number;
-  platformDailyBuildCap: number;
-  visitorDailyInitial: number;
-  visitorDailyIterate: number;
   ipHourlyRateLimit: number;
   trialAccessCode?: string;
   byokProviders: ByokProviderConfig[];
@@ -94,7 +73,7 @@ export class ConfigError extends Error {
   }
 }
 
-function parseByokProviders(raw: string | undefined): ByokProviderConfig[] {
+export function parseByokProviders(raw: string | undefined): ByokProviderConfig[] {
   if (!raw) return [];
   let data: unknown;
   try {
@@ -112,6 +91,9 @@ function parseByokProviders(raw: string | undefined): ByokProviderConfig[] {
     const baseUrl = typeof it.baseUrl === 'string' ? it.baseUrl.trim() : '';
     if (!id || !label || !/^https:\/\/[^\s/]+/i.test(baseUrl)) {
       throw new ConfigError(`[config] BYOK_ALLOWED_HOSTS 中的 ${id || '(未命名)'} 缺少 id/label 或 baseUrl 不是 https`);
+    }
+    if (out.some((p) => p.id === id)) {
+      throw new ConfigError(`[config] BYOK_ALLOWED_HOSTS 中服务商 id 重复：${id}`);
     }
     out.push({ id, label, baseUrl: baseUrl.replace(/\/+$/, '') });
   }
@@ -132,36 +114,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   const e = parsed.data;
 
-  // 平台模型配置校验
-  let platform: AppConfig['platform'];
-  if (e.PLATFORM_PROVIDER === 'openai') {
-    if (!e.PLATFORM_BASE_URL || !e.PLATFORM_API_KEY || !e.PLATFORM_MODEL) {
-      throw new ConfigError(
-        '[config] PLATFORM_PROVIDER=openai 时必须同时设置 PLATFORM_BASE_URL / PLATFORM_API_KEY / PLATFORM_MODEL（或把 PLATFORM_PROVIDER 设为 mock 使用内置演示引擎）',
-      );
-    }
-    const allowed = (e.PLATFORM_ALLOWED_MODELS ?? '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    platform = {
-      mode: 'openai',
-      label: e.PLATFORM_PROVIDER_LABEL ?? '平台默认',
-      baseUrl: e.PLATFORM_BASE_URL.replace(/\/+$/, ''),
-      apiKey: e.PLATFORM_API_KEY,
-      defaultModel: e.PLATFORM_MODEL,
-      allowedModels: allowed.length > 0 ? allowed : [e.PLATFORM_MODEL],
-    };
-  } else {
-    platform = {
-      mode: 'mock',
-      label: e.PLATFORM_PROVIDER_LABEL ?? '内置演示引擎',
-      defaultModel: e.PLATFORM_MODEL ?? 'mock-builder-v1',
-      allowedModels: [e.PLATFORM_MODEL ?? 'mock-builder-v1'],
-    };
-  }
-
   const byokProviders = parseByokProviders(e.BYOK_ALLOWED_HOSTS);
+  if (byokProviders.length === 0) {
+    throw new ConfigError(
+      '[config] 未配置 BYOK_ALLOWED_HOSTS：本 MVP 不提供平台额度，必须至少配置一个 OpenAI 兼容服务商（示例见 .env.example）',
+    );
+  }
   const gitAllowedHosts = (e.GIT_ALLOWED_HOSTS ?? '')
     .split(',')
     .map((s) => s.trim().toLowerCase())
@@ -178,11 +136,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     sessionSecret: e.SESSION_SECRET,
     logLevel: e.LOG_LEVEL,
     version: APP_VERSION,
-    platform,
     maxConcurrentRuns: e.MAX_CONCURRENT_RUNS,
-    platformDailyBuildCap: e.PLATFORM_DAILY_BUILD_CAP,
-    visitorDailyInitial: e.VISITOR_DAILY_INITIAL,
-    visitorDailyIterate: e.VISITOR_DAILY_ITERATE,
     ipHourlyRateLimit: e.IP_HOURLY_RATE_LIMIT,
     trialAccessCode: e.TRIAL_ACCESS_CODE,
     byokProviders,

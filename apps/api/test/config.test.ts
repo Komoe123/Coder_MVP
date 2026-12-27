@@ -5,6 +5,7 @@ const baseEnv = {
   APP_BASE_URL: 'http://localhost:8080',
   DATABASE_URL: 'postgres://atoms:pg-secret-value@localhost:5432/atoms',
   SESSION_SECRET: 's'.repeat(32),
+  BYOK_ALLOWED_HOSTS: JSON.stringify([{ id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1' }]),
 };
 
 function env(overrides: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
@@ -41,15 +42,40 @@ describe('loadConfig', () => {
     expect(() => loadConfig(env({ PORT: '70000' }))).toThrowError(/PORT/);
   });
 
-  it('忽略未声明的多余变量（T3/T9/T10 的占位变量不影响启动）', () => {
+  it('未配置 BYOK 服务商白名单 → 启动 fail-fast（本 MVP 不设平台额度）', () => {
+    expect(() => loadConfig(env({ BYOK_ALLOWED_HOSTS: undefined }))).toThrowError(/BYOK_ALLOWED_HOSTS/);
+    expect(() => loadConfig(env({ BYOK_ALLOWED_HOSTS: '[]' }))).toThrowError(/BYOK_ALLOWED_HOSTS/);
+  });
+
+  it('忽略未声明的多余变量（如已废弃的 PLATFORM_* / 配额变量）', () => {
     const cfg = loadConfig(
       env({
         PLATFORM_API_KEY: 'placeholder',
-        BYOK_ALLOWED_HOSTS: '',
+        PLATFORM_PROVIDER: 'mock',
+        PLATFORM_DAILY_BUILD_CAP: '200',
+        VISITOR_DAILY_INITIAL: '3',
         TRIAL_ACCESS_CODE: '',
       }),
     );
     expect(cfg.port).toBe(3000);
+    expect(cfg.byokProviders).toHaveLength(1);
+    expect(cfg.byokProviders[0]).toMatchObject({ id: 'deepseek', baseUrl: 'https://api.deepseek.com/v1' });
+  });
+
+  it('BYOK_ALLOWED_HOSTS 的 baseUrl 必须是 https，id 不能重复', () => {
+    expect(() =>
+      loadConfig(env({ BYOK_ALLOWED_HOSTS: JSON.stringify([{ id: 'x', label: 'X', baseUrl: 'http://insecure.example/v1' }]) })),
+    ).toThrowError(/BYOK_ALLOWED_HOSTS/);
+    expect(() =>
+      loadConfig(
+        env({
+          BYOK_ALLOWED_HOSTS: JSON.stringify([
+            { id: 'a', label: 'A', baseUrl: 'https://a.example/v1' },
+            { id: 'a', label: 'B', baseUrl: 'https://b.example/v1' },
+          ]),
+        }),
+      ),
+    ).toThrowError(/重复/);
   });
 
   it('报错信息不回显任何变量值（避免把密码 / 密钥打进日志）', () => {

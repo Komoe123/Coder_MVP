@@ -1,7 +1,6 @@
 import type { KeySource } from '@atoms/shared';
 import type { AppConfig, ByokProviderConfig } from './config.js';
 import { HttpError } from './errors.js';
-import { MockProvider } from '../engine/mockProvider.js';
 import { createOpenAIProvider, type OpenAICompatibleProvider } from '../engine/openaiProvider.js';
 import type { LLMProvider } from '../engine/types.js';
 
@@ -13,7 +12,6 @@ export interface ResolvedModel {
 }
 
 export interface ModelHeaders {
-  keySource?: string;
   byokProvider?: string;
   byokModel?: string;
   byokKey?: string;
@@ -27,10 +25,9 @@ export function readModelHeaders(headers: HeadersLike): ModelHeaders {
     return Array.isArray(v) ? v[0] : v;
   };
   return {
-    keySource: pick('x-key-source'),
-    byokProvider: pick('x-byok-provider'),
-    byokModel: pick('x-byok-model'),
-    byokKey: pick('x-byok-key'),
+    byokProvider: pick('x-byok-provider')?.trim(),
+    byokModel: pick('x-byok-model')?.trim(),
+    byokKey: pick('x-byok-key')?.trim(),
   };
 }
 
@@ -39,52 +36,32 @@ export function buildByokProvider(providerConfig: ByokProviderConfig, apiKey: st
 }
 
 export function requireByokInputs(
-  headers: Pick<ModelHeaders, 'byokProvider' | 'byokModel' | 'byokKey'>,
+  headers: ModelHeaders,
   config: AppConfig,
 ): { providerConfig: ByokProviderConfig; model: string; apiKey: string } {
   const providerConfig = config.byokProviders.find((p) => p.id === headers.byokProvider);
-  if (!providerConfig) throw new HttpError(400, 'VALIDATION_FAILED', 'BYOK 服务商不在白名单内');
+  if (!providerConfig) {
+    throw new HttpError(400, 'API_KEY_REQUIRED', '未选择模型服务商（或不在平台白名单内），请到「设置 → 模型接入」重新配置');
+  }
   const model = (headers.byokModel ?? '').trim();
   const apiKey = (headers.byokKey ?? '').trim();
-  if (!model) throw new HttpError(400, 'VALIDATION_FAILED', '缺少 BYOK 模型名称');
-  if (!apiKey) throw new HttpError(400, 'VALIDATION_FAILED', '缺少 BYOK API Key');
+  if (!model) throw new HttpError(400, 'API_KEY_REQUIRED', '尚未填写模型名称，请到「设置 → 模型接入」填写');
+  if (!apiKey) throw new HttpError(400, 'API_KEY_REQUIRED', '尚未填写大模型 API Key，请到「设置 → 模型接入」填写');
   return { providerConfig, model, apiKey };
 }
 
-/** 按请求头决定本次运行用哪条模型通道（平台额度 / 用户自带 Key） */
+/**
+ * 解析本次运行使用的模型：MVP 不设平台额度，只接受请求头里的用户自带 Key。
+ * Key 仅在本进程内存中使用，不写入数据库、不写入日志、不进入 prompt。
+ */
 export function resolveActiveModel(headers: ModelHeaders, config: AppConfig): ResolvedModel {
-  if (headers.keySource === 'byok') {
-    const { providerConfig, model, apiKey } = requireByokInputs(headers, config);
-    return {
-      provider: buildByokProvider(providerConfig, apiKey, model),
-      keySource: 'byok',
-      providerId: providerConfig.id,
-      model,
-    };
-  }
-  if (config.platform.mode === 'mock') {
-    return {
-      provider: new MockProvider(config.platform.defaultModel),
-      keySource: 'platform',
-      providerId: 'platform',
-      model: config.platform.defaultModel,
-    };
-  }
+  const { providerConfig, model, apiKey } = requireByokInputs(headers, config);
   return {
-    provider: createOpenAIProvider({
-      baseUrl: config.platform.baseUrl ?? '',
-      apiKey: config.platform.apiKey ?? '',
-      model: config.platform.defaultModel,
-      keySource: 'platform',
-    }),
-    keySource: 'platform',
-    providerId: 'platform',
-    model: config.platform.defaultModel,
+    provider: buildByokProvider(providerConfig, apiKey, model),
+    keySource: 'byok',
+    providerId: providerConfig.id,
+    model,
   };
-}
-
-export function resolvePlatformModel(config: AppConfig): ResolvedModel {
-  return resolveActiveModel({}, config);
 }
 
 export function maskSecret(secret: string): string {

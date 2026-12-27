@@ -2,8 +2,7 @@ export const APP_VERSION = '0.1.0';
 
 export const ERROR_CODES = [
   'ACCESS_CODE_REQUIRED',
-  'QUOTA_EXCEEDED',
-  'QUOTA_GLOBAL_EXCEEDED',
+  'API_KEY_REQUIRED',
   'RUN_IN_PROGRESS',
   'RATE_LIMITED',
   'PROVIDER_AUTH_FAILED',
@@ -75,25 +74,16 @@ export interface ProjectListResponse {
   data: Project[];
 }
 
-export interface ModelModeInfo {
-  id: 'platform' | 'byok';
-  label: string;
-}
-
 export interface ByokProviderInfo {
   id: string;
   label: string;
 }
 
+/** 会话引导信息：MVP 不设平台额度，模型调用一律使用访客自带 API Key */
 export interface SessionBootstrapResponse {
   ok: boolean;
   accessRequired: boolean;
-  quota: {
-    visitorDailyInitial: number;
-    visitorDailyIterate: number;
-    platformDailyCap: number;
-  };
-  modelModes: ModelModeInfo[];
+  byokRequired: true;
   byokProviders: ByokProviderInfo[];
 }
 
@@ -121,7 +111,8 @@ export interface BuildPlan {
 
 export type RunKind = 'initial' | 'iterate';
 export type RunStatus = 'queued' | 'running' | 'awaiting_confirm' | 'succeeded' | 'failed' | 'cancelled';
-export type KeySource = 'platform' | 'byok';
+/** MVP 仅一种模型来源：用户自带 API Key（BYOK） */
+export type KeySource = 'byok';
 
 export type BuildEvent =
   | { type: 'run_status'; status: RunStatus; position?: number }

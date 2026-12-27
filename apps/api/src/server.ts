@@ -75,7 +75,7 @@ async function main(): Promise<void> {
   try {
     await app.listen({ port: config.port, host: config.host });
     app.log.info(
-      { platform: config.platform.mode, model: config.platform.defaultModel, maxRuns: config.maxConcurrentRuns },
+      { maxRuns: config.maxConcurrentRuns, byokProviders: config.byokProviders.map((p) => p.id) },
       'Atoms Builder API 已启动',
     );
   } catch (err) {

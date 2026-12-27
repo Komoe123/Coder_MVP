@@ -1,0 +1,1 @@
+ALTER TABLE "generation_runs" ALTER COLUMN "key_source" SET DEFAULT 'byok';

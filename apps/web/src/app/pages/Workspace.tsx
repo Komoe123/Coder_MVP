@@ -3,7 +3,15 @@ import { Link, useParams } from 'react-router-dom';
 import type { BuildEvent, BuildSpec, GenerationRunDto, Project, ProjectVersionDto, RunStatus } from '@atoms/shared';
 import * as api from '../../lib/api';
 import { ApiRequestError } from '../../lib/api';
-import { buildGitHeaders, buildModelHeaders, getGitConfig } from '../../lib/settings';
+import {
+  buildGitHeaders,
+  buildModelHeaders,
+  entryLabel,
+  getActiveByok,
+  getGitConfig,
+  listByokEntries,
+  setActiveByok,
+} from '../../lib/settings';
 import { buildPreviewDoc, downloadZip } from '../../lib/preview';
 
 interface StageState {
@@ -124,6 +132,11 @@ export default function Workspace() {
   const [notice, setNotice] = useState<string | null>(null);
   const [publishedUrl, setPublishedUrl] = useState<string | null>(null);
   const [gitMsg, setGitMsg] = useState<string | null>(null);
+  // MVP 不设平台额度：未配置自带 API Key 时不发起生成，先引导到设置页
+  const [needsByok, setNeedsByok] = useState(false);
+  // 本机可配置多份模型 Key，这里维护当前选中的一份（可随时切换）
+  const [byokEntries, setByokEntries] = useState(() => listByokEntries());
+  const [activeByokId, setActiveByokId] = useState<string>(() => getActiveByok()?.id ?? '');
 
   const esRef = useRef<EventSource | null>(null);
   const autoStartedRef = useRef(false);
@@ -234,17 +247,28 @@ export default function Workspace() {
 
   async function startSpec(): Promise<void> {
     if (!id) return;
+    const modelHeaders = buildModelHeaders();
+    if (!modelHeaders) {
+      setNeedsByok(true);
+      return;
+    }
+    setNeedsByok(false);
     setError(null);
     setNotice(null);
     setSpec(null);
     setStages(initialStages());
     setRunStatus('queued');
     try {
-      const { runId } = await api.startSpec(id, buildModelHeaders());
+      const { runId } = await api.startSpec(id, modelHeaders);
       subscribe(runId);
     } catch (err) {
       setRunStatus(null);
-      setError(err instanceof ApiRequestError ? err.message : '发起生成失败，请重试');
+      if (err instanceof ApiRequestError && err.code === 'API_KEY_REQUIRED') {
+        setNeedsByok(true);
+        setError(null);
+      } else {
+        setError(err instanceof ApiRequestError ? err.message : '发起生成失败，请重试');
+      }
     }
   }
 
@@ -255,6 +279,9 @@ export default function Workspace() {
     setLoading(true);
     setLoadError(null);
     setError(null);
+    setNeedsByok(false);
+    setByokEntries(listByokEntries());
+    setActiveByokId(getActiveByok()?.id ?? '');
     setStages(initialStages());
     setSpec(null);
     setRun(null);
@@ -283,8 +310,12 @@ export default function Workspace() {
             if (st === 'failed') setError('上次生成失败，可点击下方按钮重试');
           }
         } else if (p.currentVersion === 0 && !autoStartedRef.current) {
-          autoStartedRef.current = true;
-          void startSpec();
+          if (listByokEntries().length > 0) {
+            autoStartedRef.current = true;
+            void startSpec();
+          } else {
+            setNeedsByok(true);
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -361,6 +392,11 @@ export default function Workspace() {
   async function handleIterate(e: FormEvent): Promise<void> {
     e.preventDefault();
     if (!project || instruction.trim().length < 4 || active) return;
+    const modelHeaders = buildModelHeaders();
+    if (!modelHeaders) {
+      setNeedsByok(true);
+      return;
+    }
     const text = instruction.trim();
     setError(null);
     setNotice(null);
@@ -368,12 +404,17 @@ export default function Workspace() {
     setStages(initialStages());
     setRunStatus('queued');
     try {
-      const { runId } = await api.iterateProject(project.id, text, buildModelHeaders());
+      const { runId } = await api.iterateProject(project.id, text, modelHeaders);
       subscribe(runId);
     } catch (err) {
       setInstruction(text);
       setRunStatus(null);
-      setError(err instanceof ApiRequestError ? err.message : '发起迭代失败，请重试');
+      if (err instanceof ApiRequestError && err.code === 'API_KEY_REQUIRED') {
+        setNeedsByok(true);
+        setError(null);
+      } else {
+        setError(err instanceof ApiRequestError ? err.message : '发起迭代失败，请重试');
+      }
     }
   }
 
@@ -478,6 +519,7 @@ export default function Workspace() {
     );
   }
 
+  const byokReady = byokEntries.length > 0 && activeByokId.length > 0;
   const filesInStage = stages.files;
   const showSpecDone = stages.spec.status !== 'idle' || (run?.spec != null && !version);
   const showPlan = stages.plan.status !== 'idle';
@@ -495,14 +537,47 @@ export default function Workspace() {
           <h1 className="mt-1 text-xl font-semibold text-slate-900">{project.title}</h1>
           <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">{project.idea}</p>
         </div>
-        {runStatus ? (
-          <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${RUN_STATUS_STYLE[runStatus]}`}>
-            {RUN_STATUS_TEXT[runStatus]}
-            {version ? ` · 当前 v${version.versionNo}` : ''}
-          </span>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {byokEntries.length > 0 ? (
+            <label className="flex items-center gap-1 text-xs text-slate-500">
+              本次使用模型
+              <select
+                value={activeByokId}
+                onChange={(e) => {
+                  setActiveByok(e.target.value);
+                  setActiveByokId(e.target.value);
+                }}
+                disabled={active}
+                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 disabled:opacity-60"
+              >
+                {byokEntries.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entryLabel(entry)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          <Link to="/settings" className="text-xs text-slate-500 hover:underline">
+            管理 Key
+          </Link>
+          {runStatus ? (
+            <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${RUN_STATUS_STYLE[runStatus]}`}>
+              {RUN_STATUS_TEXT[runStatus]}
+              {version ? ` · 当前 v${version.versionNo}` : ''}
+            </span>
+          ) : null}
+        </div>
       </div>
 
+      {!byokReady ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+          <span>本平台不提供平台额度：生成前需要先填写你自己的大模型 API Key。</span>
+          <Link to="/settings" className="rounded-md border border-amber-300 bg-white px-2.5 py-1 font-medium text-amber-800 hover:bg-amber-100">
+            去设置 API Key →
+          </Link>
+        </div>
+      ) : null}
       {error ? (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">
           <span>{error}</span>
@@ -530,7 +605,28 @@ export default function Workspace() {
         {/* ---------------- 左：AI 团队与对话 ---------------- */}
         <div className="flex min-h-[560px] flex-col rounded-xl border border-slate-200 bg-white">
           <div className="flex-1 space-y-3 overflow-y-auto p-4 lg:max-h-[calc(100vh-230px)]">
-            {!showSpecDone && !error ? (
+            {needsByok && !showSpecDone ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                <p className="font-medium">需要先配置你自己的大模型 API Key</p>
+                <p className="mt-1 text-xs leading-relaxed text-amber-800">
+                  本 MVP 不设平台额度，所有生成都使用你填写在浏览器本机的 API Key（OpenAI 兼容服务商）。Key 不会写入服务器数据库或日志。
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                  <Link to="/settings" className="rounded-lg bg-slate-900 px-3 py-1.5 font-medium text-white hover:bg-slate-700">
+                    去设置 API Key →
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => window.location.reload()}
+                    className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-amber-800 hover:bg-amber-100"
+                  >
+                    已配置，刷新重试
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {!showSpecDone && !error && !needsByok ? (
               <div className="flex items-center gap-2 text-sm text-slate-500">
                 <Spinner /> 正在连接生成引擎…
               </div>
@@ -654,7 +750,7 @@ export default function Workspace() {
 
           {/* 底部输入 */}
           <div className="border-t border-slate-200 p-3">
-            {version ? (
+            {version && byokReady ? (
               <form onSubmit={(e) => void handleIterate(e)} className="space-y-2">
                 <textarea
                   rows={2}
@@ -675,6 +771,14 @@ export default function Workspace() {
                   </button>
                 </div>
               </form>
+            ) : !byokReady ? (
+              <p className="text-xs text-amber-700">
+                请先
+                <Link to="/settings" className="mx-1 font-medium underline">
+                  设置 API Key
+                </Link>
+                后再生成或迭代。
+              </p>
             ) : (
               <p className="text-xs text-slate-400">确认方案并完成首次构建后，就可以在这里用自然语言继续迭代。</p>
             )}

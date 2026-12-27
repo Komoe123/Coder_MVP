@@ -83,15 +83,14 @@ describe('访客会话（Cookie）', () => {
     await app.close();
   });
 
-  it('POST /api/session/bootstrap → { ok: true, accessRequired: false }；/healthz 不签发 Cookie', async () => {
+  it('POST /api/session/bootstrap → { ok: true, accessRequired: false, byokRequired: true }；/healthz 不签发 Cookie', async () => {
     const { app } = await makeApp();
     const boot = await app.inject({ method: 'POST', url: '/api/session/bootstrap' });
     expect(boot.statusCode).toBe(200);
-    expect(boot.json()).toMatchObject({
+    expect(boot.json()).toEqual({
       ok: true,
       accessRequired: false,
-      quota: { visitorDailyInitial: 3, visitorDailyIterate: 10, platformDailyCap: 200 },
-      modelModes: [{ id: 'platform' }, { id: 'byok' }],
+      byokRequired: true,
       byokProviders: [],
     });
     const bootCookie = cookieOf(boot);

@@ -15,6 +15,8 @@ import {
   resolveGitPlatform,
 } from '../src/mcp/git/index.js';
 import { HttpError } from '../src/lib/errors.js';
+import { readModelHeaders, resolveActiveModel } from '../src/lib/modelResolver.js';
+import { makeByokTestConfig } from './testConfig.js';
 
 const IDEA = '帮我做一个社区咖啡店官网，有菜单和预约表单';
 
@@ -76,7 +78,7 @@ describe('内置演示引擎跑通完整流水线', () => {
 
     let brokenOnce = true;
     const flaky: LLMProvider = {
-      keySource: 'platform',
+      keySource: 'byok',
       model: 'flaky',
       async *stream(req: LLMRequest) {
         if (req.stage === 'js' && brokenOnce) {
@@ -140,7 +142,7 @@ describe('OpenAI 兼容 Provider（SSE 解析）', () => {
         baseUrl: `http://127.0.0.1:${port}/v1`,
         apiKey: 'test-key',
         model: 'm',
-        keySource: 'platform',
+        keySource: 'byok',
       });
       let text = '';
       let prompt = 0;

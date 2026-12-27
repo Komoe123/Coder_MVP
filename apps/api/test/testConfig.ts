@@ -1,5 +1,7 @@
 import type { AppConfig } from '../src/lib/config.js';
 
+const DEEPSEEK = { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1' };
+
 /** 单测用完整配置（不依赖真实环境变量） */
 export function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
@@ -13,16 +15,7 @@ export function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     sessionSecret: 's'.repeat(32),
     logLevel: 'silent',
     version: '0.1.0',
-    platform: {
-      mode: 'mock',
-      label: '内置演示引擎',
-      defaultModel: 'mock-builder-v1',
-      allowedModels: ['mock-builder-v1'],
-    },
     maxConcurrentRuns: 3,
-    platformDailyBuildCap: 200,
-    visitorDailyInitial: 3,
-    visitorDailyIterate: 10,
     ipHourlyRateLimit: 30,
     trialAccessCode: undefined,
     byokProviders: [],
@@ -32,4 +25,9 @@ export function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     gitCommitAuthor: 'Atoms Builder <builder@atoms.local>',
     ...overrides,
   };
+}
+
+/** 带一个可用 BYOK 服务商的配置（用于模型解析相关测试） */
+export function makeByokTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
+  return makeTestConfig({ byokProviders: [DEEPSEEK], ...overrides });
 }

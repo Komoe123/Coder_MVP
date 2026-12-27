@@ -1,8 +1,9 @@
 # Atoms MVP
 
 > 参考 [atoms.dev](https://atoms.dev/) 的 AI 应用构建器 · MVP。
-> 当前进度：**T1 工程骨架 + T2 访客会话 / 7 张业务表 / 项目 CRUD** 已完成并在云服务器上线（纯 HTTP，暂不启用 HTTPS）。
-> 方案文档见 `docs/atoms-mvp-plan.md`（v0.5），任务清单见 `docs/T1-checklist.md`。
+> 当前进度：**T1–T12 已全部实现并部署到云服务器**（`http://<服务器IP>`，纯 HTTP 暂未启用 HTTPS）。
+> **v0.7 模型策略**：不设平台额度、平台不持有任何模型 Key；用户必须填写自己的大模型 API Key（OpenAI 兼容服务商），可在设置页配置**多份 Key / 模型**并在工作台随时切换；Key 只存浏览器本机，随单次请求经服务端内存转发，不落库、不写日志。
+> 方案文档见 `docs/atoms-mvp-plan.md`（v0.7），T1 清单见 `docs/T1-checklist.md`。
 
 ---
 
@@ -15,7 +16,7 @@
 - 入口：`caddy` 容器 —— 纯 HTTP 反向代理（`/api/*`、`/healthz` → api）+ 托管前端静态文件
 - 共享契约：`packages/shared` —— 错误码、API 路径、健康检查响应类型
 
-T1 只有「能起来、能探活、能优雅停」的基础设施与 5 个占位页面，**不含任何业务功能**；业务在 T2–T12 逐步接入。
+功能闭环：**想法 → 方案卡确认（Emma）→ 架构计划（Bob）→ 三文件流式编码（Alex）→ 自动校验修复 → 沙箱预览 / 对话迭代 / 版本回滚 → 发布 `/p/{slug}` / 导出 ZIP / 提交到 Git（内置 `git_mcp`）**。模型调用一律使用用户自带 API Key（BYOK，必填，可配置多份并切换）。
 
 ## 目录结构
 
@@ -141,7 +142,7 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 |---|---|
 | `pnpm build` | 依次构建 shared → api → web |
 | `pnpm typecheck` | 全仓 TypeScript 类型检查 |
-| `pnpm test` | 运行全部单测（api 目前 25 个：配置 7 + 探活与错误处理 6 + 会话与项目 12） |
+| `pnpm test` | 运行全部单测（api 目前 33 个：配置 9 + 引擎/发布/Git/模型解析 6 + 探活与错误处理 6 + 会话与项目 12） |
 | `pnpm dev` | 本机并行启动 api(:3000) + web(:5173)（热更新） |
 | `pnpm db:generate` | 改了 `apps/api/src/db/schema.ts` 后生成迁移 SQL 到 `apps/api/drizzle/` |
 | `pnpm db:migrate` | 对 `.env` 里的 `DATABASE_URL` 执行迁移（容器内由 entrypoint 自动执行） |
@@ -149,13 +150,14 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 
 ## 环境变量
 
-全部变量与默认值见 `.env.example`，分三段：
+全部变量与默认值见 `.env.example`：
 
-1. **T1 必填**：`POSTGRES_PASSWORD`、`DATABASE_URL`、`SESSION_SECRET`、`APP_BASE_URL`（本地 `http://localhost:8080`）
-2. **T3 / T9 / T10 使用**：平台模型、BYOK 白名单、配额与访问码 —— T1 留空即可，服务端会忽略未声明变量
-3. **T12 使用**：`GIT_ALLOWED_HOSTS`（源码提交到 Git 的主机白名单）
+1. **必填**：`POSTGRES_PASSWORD`、`DATABASE_URL`、`SESSION_SECRET`、`APP_BASE_URL`、`BYOK_ALLOWED_HOSTS`
+2. **模型接入（v0.7）**：只有 `BYOK_ALLOWED_HOSTS`（允许用户选择的 OpenAI 兼容服务商白名单，启动必填、至少一个）。**没有 `PLATFORM_*` 平台模型变量、没有每日次数 / 全局熔断变量** —— 平台不承担模型费用。
+3. **Git 集成**：`GIT_ALLOWED_HOSTS`（默认 `github.com`）、`GIT_REPO_PREFIX`、`GIT_DEFAULT_VISIBILITY`、`GIT_COMMIT_AUTHOR`
+4. **并发 / 限流 / 准入**：`MAX_CONCURRENT_RUNS`、`IP_HOURLY_RATE_LIMIT`、`TRIAL_ACCESS_CODE`（可选）
 
-约定：`.env` 绝不入库；轮换 `SESSION_SECRET` 会使所有访客 Cookie 失效（上线后慎换）。
+约定：`.env` 绝不入库；轮换 `SESSION_SECRET` 会使所有访客 Cookie 失效（上线后慎换）。旧版本 `.env` 里残留的 `PLATFORM_*` / `PLATFORM_DAILY_BUILD_CAP` / `VISITOR_DAILY_*` 会被忽略，建议删掉。
 
 ---
 
@@ -168,22 +170,26 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 - **改表结构后忘了生成迁移**：`pnpm db:generate` → 重启 `api` 容器（entrypoint 会自动跑迁移）。
 - **本机没有 Docker**：只能跑 `pnpm dev` 验证前端与 API 的降级路径；完整验收需要 Docker。
 
-## 已实现接口（T1 / T2）
+## 已实现接口
 
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /healthz` | 存活 + 数据库连通（异常返回 503） |
-| `POST /api/session/bootstrap` | 确保访客 Cookie（`vsid`，HttpOnly / SameSite=Lax，库里只存 sha256） |
-| `GET /api/projects` · `POST /api/projects` | 当前访客的项目列表 / 新建（body `{ idea, title? }`，标题缺省自动派生） |
-| `GET /api/projects/:id` · `PATCH` · `DELETE` | 详情 / 改名（`{ title }`）/ 删除；归属校验失败一律 404 |
+| `POST /api/session/bootstrap` | 确保访客 Cookie（`vsid`，HttpOnly / SameSite=Lax，库里只存 sha256）；返回 `{ ok, accessRequired, byokRequired: true, byokProviders[] }` |
+| `POST /api/access-code` | 提交试用访问码（开启 `TRIAL_ACCESS_CODE` 时） |
+| `GET/POST /api/projects`、`GET/PATCH/DELETE /api/projects/:id` | 项目 CRUD；归属校验失败一律 404 |
+| `POST /api/projects/:id/spec` | 发起首轮方案（**必须带 `X-Byok-Provider / X-Byok-Model / X-Byok-Key`**，缺失返回 `400 API_KEY_REQUIRED`）；停在 `awaiting_confirm` |
+| `POST /api/runs/:id/confirm` · `cancel` · `GET /api/runs/:id` | 确认方案继续构建 / 取消 / 查询 run |
+| `GET /api/runs/:id/events?after_seq=` | SSE 事件流（回放 + 实时 + 心跳；支持断线续看） |
+| `GET /api/projects/:id/runs/latest` | 项目最新 run |
+| `POST /api/projects/:id/iterate` | 对话迭代（同样必带 `X-Byok-*` 头） |
+| `GET /api/projects/:id/versions` · `versions/current` · `POST /api/projects/:id/rollback` | 版本列表 / 当前版本 / 回滚 |
+| `POST/DELETE /api/projects/:id/publish`、`GET /p/:slug` | 发布 / 取消发布 / 公开只读发布页（CSP sandbox） |
+| `POST /api/settings/byok/test` | BYOK 测试连接（`X-Byok-*` 头，不落库） |
+| `POST /api/settings/git/test` · `POST /api/projects/:id/git/push` | 内置 `git_mcp` 测试连接 / 自动建仓（或复用）并推送源码（`X-Git-*` 头，不落库） |
 
-## 范围边界（T1 已完成；以下为尚未实现的后续任务）
+## 范围边界
 
-- 已完成：T1 工程骨架与部署、T2 访客会话 + 7 张表（`visitors / projects / project_versions / project_messages / generation_runs / run_events / published_sites`）+ 项目 CRUD（API 与前端）。
-- 未实现：模型调用与 prompt（T3）、服务端生成调度与 SSE（T4）、自动修复（T5）、工作台与预览沙箱（T6）、版本迭代（T7）、发布与导出（T8）、配额 / 限流 / 访问码（T9）、BYOK（T10）、部署上线与备份监控（T11）、**源码提交到 Git（T12）**。
-- 不做 HTTPS（T11 上线时启用 Caddy 自动 HTTPS）、不做 CI/CD、K8s、Redis、多环境。
-
-## 后续：源码提交到 Git（T12 预告：默认内置 Git MCP）
-
-T1 已做的准备：API 运行镜像预装 `git`（`apps/api/Dockerfile`）、`.env.example` 预留 `GIT_ALLOWED_HOSTS` / `GIT_REPO_PREFIX` / `GIT_DEFAULT_VISIBILITY` 占位。
-T12 将接入**平台默认自带的 Git MCP（`git_mcp`）**：用户在设置里只填「平台（GitHub）+ 账户 + Token」→ 测试连接；工作台点「提交到 Git」后，由 `git_mcp`（`git_whoami / git_ensure_repo / git_commit_files / git_push`）自动在账号下创建（默认私有，`atoms-<slug>`）或复用仓库，把 `index.html / styles.css / app.js / README.md` 作为一次 commit 推送（commit message 取 changelog）。Token 只存浏览器 `localStorage`，随单次请求头传入，服务端不落库、不写日志。
+- 已完成：T1 工程骨架与部署、T2 访客会话 + 7 张表 + 项目 CRUD、T3 流水线引擎（spec/plan/code/validate/repair）、T4 服务端调度 + SSE 续看、T5 校验修复、T6 工作台 + 沙箱预览、T7 版本迭代与回滚、T8 发布与导出、T9 限流 / 访问码、T10 BYOK（**v0.7 起为唯一模型通路、必填、可多份切换**）、T11 部署上线（`docs/deploy.md` 若存在则按其运维；服务器当前部署在 `/opt/atoms-mvp`）、T12 内置 `git_mcp` 提交源码到 Git。
+- 不做：HTTPS（上线前由 Caddy 启用）、登录账号、每应用独立后端、CI/CD、K8s、Redis、多环境、平台额度与计费。
+- 未实测：T3–T12 的完整端到端生成需要真实大模型 API Key（用户在浏览器填写）；离线单测用 `MockProvider` 覆盖流水线逻辑。
