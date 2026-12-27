@@ -1,6 +1,17 @@
 import type { ErrorCode, KeySource } from '@atoms/shared';
 
-export type EngineStage = 'spec' | 'plan' | 'html' | 'css' | 'js' | 'iterate' | 'repair';
+export type EngineStage =
+  | 'spec'
+  | 'plan'
+  | 'html'
+  | 'css'
+  | 'js'
+  | 'admin_html'
+  | 'admin_js'
+  | 'server'
+  | 'sql'
+  | 'iterate'
+  | 'repair';
 
 export interface LLMRequest {
   stage: EngineStage;

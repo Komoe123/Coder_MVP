@@ -158,18 +158,32 @@ function mockSpec(idea: string): BuildSpec {
 function mockPlan(spec: BuildSpec): BuildPlan {
   return {
     files: [
-      { path: 'index.html', role: '页面结构：导航、主容器、页脚' },
-      { path: 'styles.css', role: '设计变量与响应式样式' },
-      { path: 'app.js', role: 'hash 路由、appStore 读写、条目增删交互' },
+      { path: 'public/index.html', role: '前台页面结构：导航、主容器、页脚' },
+      { path: 'public/styles.css', role: '设计变量与响应式样式' },
+      { path: 'public/app.js', role: 'hash 路由、fetch 读取 /api/data、条目展示与删除' },
+      { path: 'public/admin.html', role: '后台管理页面：登录表单 + 内容管理区' },
+      { path: 'public/admin.js', role: '后台逻辑：登录态、登录/退出、新增/删除内容' },
+      { path: 'server.js', role: 'Express 服务端：静态托管、通用数据接口、后台登录' },
+      { path: 'db/schema.sql', role: 'Postgres 建表脚本（每应用独立 schema）' },
     ],
     routing: 'hash',
-    stateShape: { 'items:<viewId>': 'Array<{ title: string; desc: string }>' },
+    stateShape: { 'items:<viewId>': 'Array<{ id: string; title: string; desc: string }>' },
     storeKeys: spec.views.map((v) => `items:${v.id}`),
     domContract: [
       { id: 'nav', purpose: '顶部导航（按视图渲染链接）' },
       { id: 'app', purpose: '视图渲染主容器' },
     ],
-    interactions: ['切换视图', '添加条目', '删除条目'],
+    interactions: ['切换视图', '从 /api/data/items 读取条目', '新增条目', '删除条目', '后台登录'],
+    apiRoutes: [
+      { method: 'GET', path: '/api/health', auth: false, purpose: '健康检查' },
+      { method: 'GET', path: '/api/data/:collection', auth: false, purpose: '读取数据' },
+      { method: 'POST', path: '/api/data/:collection', auth: true, purpose: '新增数据（需登录）' },
+      { method: 'PUT', path: '/api/data/:collection/:id', auth: true, purpose: '修改数据（需登录）' },
+      { method: 'DELETE', path: '/api/data/:collection/:id', auth: true, purpose: '删除数据（需登录）' },
+      { method: 'POST', path: '/api/auth/login', auth: false, purpose: '后台登录' },
+      { method: 'POST', path: '/api/auth/logout', auth: false, purpose: '后台退出' },
+      { method: 'GET', path: '/api/auth/me', auth: false, purpose: '当前登录态' },
+    ],
   };
 }
 
@@ -249,6 +263,282 @@ function canonicalHtml(spec: BuildSpec): string {
 `;
 }
 
+function canonicalServerJs(spec: BuildSpec): string {
+  return `'use strict';
+const express = require('express');
+const { Pool } = require('pg');
+const crypto = require('node:crypto');
+const path = require('node:path');
+const fs = require('node:fs');
+
+const PORT = Number(process.env.PORT) || 3000;
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin';
+const SESSION_SECRET = process.env.SESSION_SECRET || 'dev-secret';
+const TABLE = 'items';
+const COOKIE = 'atoms_admin';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+function esc(name) {
+  if (!/^[a-z_][a-z0-9_]*$/.test(String(name))) return null;
+  return '"' + String(name).replace(/"/g, '""') + '"';
+}
+
+function sign(value) {
+  return crypto.createHmac('sha256', SESSION_SECRET).update(value).digest('hex');
+}
+
+function isAdmin(req) {
+  const raw = (req.headers.cookie || '').split(';').map(function (s) { return s.trim(); }).find(function (s) { return s.indexOf(COOKIE + '=') === 0; });
+  if (!raw) return false;
+  const token = decodeURIComponent(raw.slice(COOKIE.length + 1));
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const expected = sign(parts[0]);
+  if (expected.length !== parts[1].length) return false;
+  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(parts[1]));
+}
+
+function requireAdmin(req, res, next) {
+  if (!isAdmin(req)) return res.status(401).json({ error: '请先登录后台' });
+  next();
+}
+
+const app = express();
+app.use(express.json({ limit: '1mb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+app.get('/api/health', function (_req, res) {
+  res.json({ ok: true, app: ${JSON.stringify(spec.appName)} });
+});
+
+app.get('/api/auth/me', function (req, res) {
+  res.json({ loggedIn: isAdmin(req) });
+});
+
+app.post('/api/auth/login', function (req, res) {
+  const given = String(req.body && req.body.password || '');
+  const a = Buffer.from(sign(given));
+  const b = Buffer.from(sign(ADMIN_PASSWORD));
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: '口令不正确' });
+  }
+  const payload = Date.now().toString(36) + '.' + crypto.randomBytes(8).toString('hex');
+  res.setHeader('Set-Cookie', COOKIE + '=' + encodeURIComponent(payload + '.' + sign(payload)) + '; HttpOnly; Path=/; SameSite=Lax; Max-Age=86400');
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/logout', function (_req, res) {
+  res.setHeader('Set-Cookie', COOKIE + '=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
+  res.json({ ok: true });
+});
+
+app.get('/api/data/:collection', async function (req, res) {
+  const table = esc(req.params.collection);
+  if (!table) return res.status(400).json({ error: '非法集合名' });
+  try {
+    const limit = Math.min(Number(req.query.limit) || 50, 200);
+    const offset = Math.max(Number(req.query.offset) || 0, 0);
+    const result = await pool.query('SELECT to_jsonb(t) AS doc FROM ' + table + ' t ORDER BY created_at DESC LIMIT $1 OFFSET $2', [limit, offset]);
+    res.json({ data: result.rows.map(function (r) { return r.doc; }) });
+  } catch (err) {
+    res.status(500).json({ error: '读取失败' });
+  }
+});
+
+app.post('/api/data/:collection', requireAdmin, async function (req, res) {
+  const table = esc(req.params.collection);
+  if (!table) return res.status(400).json({ error: '非法集合名' });
+  const body = req.body || {};
+  try {
+    const result = await pool.query('INSERT INTO ' + table + ' (title, desc) VALUES ($1, $2) RETURNING to_jsonb(' + table + ') AS doc', [String(body.title || '').slice(0, 200), String(body.desc || '').slice(0, 500)]);
+    res.status(201).json({ data: result.rows[0].doc });
+  } catch (err) {
+    res.status(500).json({ error: '写入失败' });
+  }
+});
+
+app.put('/api/data/:collection/:id', requireAdmin, async function (req, res) {
+  const table = esc(req.params.collection);
+  if (!table) return res.status(400).json({ error: '非法集合名' });
+  const body = req.body || {};
+  try {
+    const result = await pool.query('UPDATE ' + table + ' SET title = COALESCE($1, title), desc = COALESCE($2, desc), updated_at = now() WHERE id = $3 RETURNING to_jsonb(' + table + ') AS doc', [body.title != null ? String(body.title).slice(0, 200) : null, body.desc != null ? String(body.desc).slice(0, 500) : null, req.params.id]);
+    if (result.rowCount === 0) return res.status(404).json({ error: '数据不存在' });
+    res.json({ data: result.rows[0].doc });
+  } catch (err) {
+    res.status(500).json({ error: '更新失败' });
+  }
+});
+
+app.delete('/api/data/:collection/:id', requireAdmin, async function (req, res) {
+  const table = esc(req.params.collection);
+  if (!table) return res.status(400).json({ error: '非法集合名' });
+  try {
+    await pool.query('DELETE FROM ' + table + ' WHERE id = $1', [req.params.id]);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: '删除失败' });
+  }
+});
+
+app.get('/admin', function (_req, res) {
+  const file = path.join(__dirname, 'public', 'admin.html');
+  if (fs.existsSync(file)) return res.sendFile(file);
+  res.send('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>后台</title></head><body><h1>后台管理</h1><p>请访问 /admin.html</p></body></html>');
+});
+
+app.listen(PORT, '0.0.0.0', function () {
+  console.log('app listening on ' + PORT);
+});
+`;
+}
+
+function canonicalAdminHtml(spec: BuildSpec): string {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escHtml(spec.appName)} · 后台管理</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <span class="brand">${escHtml(spec.appName)} · 后台</span>
+    <nav class="nav"><a class="nav-link" href="/">返回前台</a></nav>
+  </header>
+  <main class="container">
+    <section id="login-panel" class="panel">
+      <h2>管理员登录</h2>
+      <p class="muted">请输入本应用的管理员口令（部署时由平台注入，不写在前端代码里）。</p>
+      <form id="login-form" class="add-form">
+        <input id="login-password" type="password" placeholder="管理员口令" required />
+        <button type="submit" class="btn-primary">登录</button>
+      </form>
+      <p id="login-msg" class="muted"></p>
+    </section>
+    <section id="admin-panel" class="panel" hidden>
+      <h2>内容管理</h2>
+      <form id="admin-form" class="add-form">
+        <input id="admin-title" maxlength="60" placeholder="标题" required />
+        <input id="admin-desc" maxlength="120" placeholder="说明（可选）" />
+        <button type="submit" class="btn-primary">新增内容</button>
+      </form>
+      <ul id="admin-list" class="item-list"></ul>
+      <button id="logout-btn" type="button" class="btn-ghost">退出登录</button>
+    </section>
+  </main>
+  <script src="admin.js"></script>
+</body>
+</html>
+`;
+}
+
+function canonicalAdminJs(): string {
+  return `(function () {
+  'use strict';
+  var loginPanel = document.getElementById('login-panel');
+  var adminPanel = document.getElementById('admin-panel');
+  var loginForm = document.getElementById('login-form');
+  var adminForm = document.getElementById('admin-form');
+  var listEl = document.getElementById('admin-list');
+  var msgEl = document.getElementById('login-msg');
+
+  function esc(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
+      if (c === '&') return '&amp;';
+      if (c === '<') return '&lt;';
+      if (c === '>') return '&gt;';
+      if (c === '"') return '&quot;';
+      return '&#39;';
+    });
+  }
+
+  function api(url, options) {
+    return fetch(url, Object.assign({ credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } }, options || {})).then(function (r) {
+      return r.json().then(function (data) { return { ok: r.ok, data: data }; });
+    });
+  }
+
+  function renderList(items) {
+    var html = '';
+    if (!items.length) html = '<li class="empty">还没有内容，添加第一条吧。</li>';
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i] || {};
+      html += '<li class="item"><div class="item-main"><strong>' + esc(it.title) + '</strong><span>' + esc(it.desc || '') + '</span></div>';
+      html += '<button type="button" class="btn-ghost" data-del="' + esc(it.id) + '">删除</button></li>';
+    }
+    listEl.innerHTML = html;
+    var buttons = listEl.querySelectorAll('[data-del]');
+    for (var b = 0; b < buttons.length; b++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          api('/api/data/items/' + encodeURIComponent(btn.getAttribute('data-del')), { method: 'DELETE' }).then(loadList);
+        });
+      })(buttons[b]);
+    }
+  }
+
+  function loadList() {
+    return api('/api/data/items?limit=100').then(function (res) {
+      renderList(res.ok && res.data && Array.isArray(res.data.data) ? res.data.data : []);
+    });
+  }
+
+  function showLoggedIn() {
+    loginPanel.hidden = true;
+    adminPanel.hidden = false;
+    loadList();
+  }
+
+  function boot() {
+    api('/api/auth/me').then(function (res) {
+      if (res.ok && res.data && res.data.loggedIn) showLoggedIn();
+      else { loginPanel.hidden = false; adminPanel.hidden = true; }
+    }).catch(function () {});
+  }
+
+  loginForm.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var password = document.getElementById('login-password').value;
+    api('/api/auth/login', { method: 'POST', body: JSON.stringify({ password: password }) }).then(function (res) {
+      if (res.ok) { msgEl.textContent = ''; showLoggedIn(); }
+      else msgEl.textContent = (res.data && res.data.error) || '登录失败';
+    });
+  });
+
+  adminForm.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var titleEl = document.getElementById('admin-title');
+    var descEl = document.getElementById('admin-desc');
+    if (!titleEl.value.trim()) return;
+    api('/api/data/items', { method: 'POST', body: JSON.stringify({ title: titleEl.value.trim(), desc: descEl.value.trim() }) }).then(function (res) {
+      if (res.ok) { titleEl.value = ''; descEl.value = ''; loadList(); }
+      else msgEl.textContent = (res.data && res.data.error) || '新增失败';
+    });
+  });
+
+  document.getElementById('logout-btn').addEventListener('click', function () {
+    api('/api/auth/logout', { method: 'POST' }).then(function () { loginPanel.hidden = false; adminPanel.hidden = true; });
+  });
+
+  boot();
+})();
+`;
+}
+
+function canonicalSchemaSql(): string {
+  return `CREATE TABLE IF NOT EXISTS items (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  title text NOT NULL,
+  desc text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+`;
+}
+
 function canonicalCss(spec: BuildSpec): string {
   const primary = /^#[0-9a-fA-F]{3,8}$/.test(spec.design.primaryColor) ? spec.design.primaryColor : '#4f46e5';
   const accent = /^#[0-9a-fA-F]{3,8}$/.test(spec.design.accentColor) ? spec.design.accentColor : '#f59e0b';
@@ -311,35 +601,14 @@ a { color: inherit; text-decoration: none; }
 
 function canonicalJs(spec: BuildSpec, views: ViewDef[]): string {
   const viewsJson = JSON.stringify(
-    views.map((v) => ({ id: v.id, title: v.title, subtitle: v.subtitle, placeholder: v.placeholder, note: v.note, seed: v.seed })),
+    views.map((v) => ({ id: v.id, title: v.title, subtitle: v.subtitle, placeholder: v.placeholder, note: v.note })),
   ).replace(/</g, '\\u003c');
   const js = `(function () {
   'use strict';
-  var fallbackMem = {};
-  var store = window.appStore;
-  if (!store) {
-    store = {
-      get: function (key, def) {
-        try {
-          var raw = window.localStorage.getItem('atoms.app.' + key);
-          if (raw) return JSON.parse(raw);
-        } catch (e) {}
-        return Object.prototype.hasOwnProperty.call(fallbackMem, key) ? fallbackMem[key] : def;
-      },
-      set: function (key, value) {
-        fallbackMem[key] = value;
-        try { window.localStorage.setItem('atoms.app.' + key, JSON.stringify(value)); } catch (e) {}
-      },
-      remove: function (key) {
-        delete fallbackMem[key];
-        try { window.localStorage.removeItem('atoms.app.' + key); } catch (e) {}
-      }
-    };
-  }
-
   var VIEWS = __VIEWS__;
   var appEl = document.getElementById('app');
   var navEl = document.getElementById('nav');
+  var cached = [];
 
   function esc(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
@@ -357,9 +626,10 @@ function canonicalJs(spec: BuildSpec, views: ViewDef[]): string {
     return VIEWS[0];
   }
 
-  function loadItems(view) {
-    var items = store.get('items:' + view.id, view.seed);
-    return Array.isArray(items) ? items : view.seed;
+  function api(url, options) {
+    return fetch(url, Object.assign({ credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } }, options || {})).then(function (r) {
+      return r.json().then(function (data) { return { ok: r.ok, data: data }; });
+    });
   }
 
   function renderNav(active) {
@@ -371,54 +641,47 @@ function canonicalJs(spec: BuildSpec, views: ViewDef[]): string {
     navEl.innerHTML = html;
   }
 
-  function render() {
-    var view = currentView();
-    renderNav(view);
-    var items = loadItems(view);
+  function draw(view) {
     var html = '<section class="hero"><h1>' + esc(view.title) + '</h1><p>' + esc(view.subtitle) + '</p></section>';
     html += '<section class="panel"><h2>内容列表</h2><ul class="item-list">';
-    if (!items.length) html += '<li class="empty">还没有内容，添加第一条吧。</li>';
-    for (var i = 0; i < items.length; i++) {
-      var it = items[i] || {};
+    if (!cached.length) html += '<li class="empty">还没有内容，去后台 /admin 登录后添加第一条吧。</li>';
+    for (var i = 0; i < cached.length; i++) {
+      var it = cached[i] || {};
       html += '<li class="item"><div class="item-main"><strong>' + esc(it.title) + '</strong><span>' + esc(it.desc || '') + '</span></div>';
-      html += '<button type="button" class="btn-ghost" data-remove="' + i + '">删除</button></li>';
+      html += '<button type="button" class="btn-ghost" data-remove="' + esc(it.id) + '">删除</button></li>';
     }
-    html += '</ul><form id="add-form" class="add-form">';
-    html += '<input id="add-title" maxlength="40" placeholder="' + esc(view.placeholder) + '" required />';
-    html += '<input id="add-desc" maxlength="80" placeholder="补充说明（可选）" />';
-    html += '<button type="submit" class="btn-primary">添加</button></form></section>';
+    html += '</ul><p class="muted">新增与删除请在管理后台完成（<a href="/admin">/admin</a>）。数据由本应用的 Express 服务端持久化到 Postgres。</p></section>';
     html += '<section class="panel"><h2>' + esc(view.note) + '</h2>';
-    html += '<p class="muted">数据保存在浏览器本机（appStore），刷新页面不会丢失。</p></section>';
+    html += '<p class="muted">数据保存在本应用的 Postgres 数据库中，刷新页面或换设备都不会丢失。</p></section>';
     appEl.innerHTML = html;
-
-    var form = document.getElementById('add-form');
-    form.addEventListener('submit', function (event) {
-      event.preventDefault();
-      var titleEl = document.getElementById('add-title');
-      var descEl = document.getElementById('add-desc');
-      var title = titleEl ? titleEl.value.trim() : '';
-      var desc = descEl ? descEl.value.trim() : '';
-      if (!title) return;
-      var list = loadItems(view).slice();
-      list.push({ title: title, desc: desc });
-      store.set('items:' + view.id, list);
-      render();
-    });
 
     var buttons = appEl.querySelectorAll('[data-remove]');
     for (var b = 0; b < buttons.length; b++) {
       (function (btn) {
         btn.addEventListener('click', function () {
-          var idx = parseInt(btn.getAttribute('data-remove') || '', 10);
-          var list = loadItems(view).slice();
-          if (idx >= 0 && idx < list.length) {
-            list.splice(idx, 1);
-            store.set('items:' + view.id, list);
-            render();
-          }
+          api('/api/data/items/' + encodeURIComponent(btn.getAttribute('data-remove')), { method: 'DELETE' }).then(function (res) {
+            if (!res.ok) return;
+            load(view);
+          });
         });
       })(buttons[b]);
     }
+  }
+
+  function load(view) {
+    return api('/api/data/items?limit=100').then(function (res) {
+      cached = res.ok && res.data && Array.isArray(res.data.data) ? res.data.data : [];
+      draw(view);
+    }).catch(function () {
+      cached = [];
+      draw(view);
+    });
+  }
+
+  function render() {
+    var view = currentView();
+    renderNav(view);
+    load(view);
   }
 
   window.addEventListener('hashchange', render);
@@ -428,9 +691,15 @@ function canonicalJs(spec: BuildSpec, views: ViewDef[]): string {
   return js.replace('__VIEWS__', viewsJson);
 }
 
-function pickAffect(instruction: string): Array<'html' | 'css' | 'js'> {
-  const onlyColor = /颜色|主色|配色|主题色|色调/.test(instruction) && !/区块|板块|价格|表单|标题|文案|文字|faq|功能|按钮/i.test(instruction);
+function pickAffect(instruction: string): Array<'html' | 'css' | 'js' | 'admin_html' | 'admin_js' | 'server' | 'sql'> {
+  const onlyColor = /颜色|主色|配色|主题色|色调/.test(instruction) && !/区块|板块|价格|表单|标题|文案|文字|faq|功能|按钮|接口|后端|表/i.test(instruction);
   if (onlyColor) return ['css'];
+  if (/接口|后端|路由|server|鉴权|登录|权限|数据库|表结构|字段/i.test(instruction)) {
+    return ['server', 'sql'];
+  }
+  if (/后台|管理|cms|admin/i.test(instruction) && !/前台/i.test(instruction)) {
+    return /样式|颜色|布局/.test(instruction) ? ['css', 'admin_html'] : ['admin_html', 'admin_js'];
+  }
   if (/区块|板块|价格|定价|faq|文案|标题|说明|页脚|头部/i.test(instruction) && !/功能|交互|表单/i.test(instruction)) {
     return ['html', 'css'];
   }
@@ -506,6 +775,47 @@ function mockJs(req: LLMRequest): string {
   return canonicalJs(spec, mockViews(spec, idea));
 }
 
+function mockServer(req: LLMRequest): string {
+  const spec = (req.payload?.spec as BuildSpec | undefined) ?? mockSpec('');
+  const existing = typeof req.payload?.existing === 'string' ? req.payload.existing : null;
+  const instruction = typeof req.payload?.instruction === 'string' ? req.payload.instruction : '';
+  if (existing) {
+    const extra = /评论|comment/i.test(instruction)
+      ? `\n// 迭代：根据指令 ${JSON.stringify(instruction.slice(0, 60))} 增加业务接口\n`
+      : '';
+    return existing + `\n// 迭代更新：${instruction.replace(/[\r\n]+/g, ' ').slice(0, 80)}\n` + (extra ? extra : '');
+  }
+  return canonicalServerJs(spec);
+}
+
+function mockSql(req: LLMRequest): string {
+  const existing = typeof req.payload?.existing === 'string' ? req.payload.existing : null;
+  const instruction = typeof req.payload?.instruction === 'string' ? req.payload.instruction : '';
+  if (existing) {
+    return existing + `\n-- 迭代更新：${instruction.replace(/[\r\n]+/g, ' ').slice(0, 80)}\n`;
+  }
+  return canonicalSchemaSql();
+}
+
+function mockAdminHtml(req: LLMRequest): string {
+  const spec = (req.payload?.spec as BuildSpec | undefined) ?? mockSpec('');
+  const existing = typeof req.payload?.existing === 'string' ? req.payload.existing : null;
+  const instruction = typeof req.payload?.instruction === 'string' ? req.payload.instruction : '';
+  if (existing) {
+    return existing + `\n<!-- 迭代更新：${instruction.replace(/[\r\n]+/g, ' ').slice(0, 80)} -->\n`;
+  }
+  return canonicalAdminHtml(spec);
+}
+
+function mockAdminJs(req: LLMRequest): string {
+  const existing = typeof req.payload?.existing === 'string' ? req.payload.existing : null;
+  const instruction = typeof req.payload?.instruction === 'string' ? req.payload.instruction : '';
+  if (existing) {
+    return existing + `\n// 迭代更新：${instruction.replace(/[\r\n]+/g, ' ').slice(0, 80)}\n`;
+  }
+  return canonicalAdminJs();
+}
+
 export class MockProvider implements LLMProvider {
   readonly keySource = 'byok' as const;
 
@@ -533,6 +843,18 @@ export class MockProvider implements LLMProvider {
       case 'js':
         out = mockJs(req);
         break;
+      case 'admin_html':
+        out = mockAdminHtml(req);
+        break;
+      case 'admin_js':
+        out = mockAdminJs(req);
+        break;
+      case 'server':
+        out = mockServer(req);
+        break;
+      case 'sql':
+        out = mockSql(req);
+        break;
       case 'iterate': {
         const instruction = typeof req.payload?.instruction === 'string' ? req.payload.instruction : '';
         out = JSON.stringify({
@@ -542,11 +864,15 @@ export class MockProvider implements LLMProvider {
         break;
       }
       case 'repair': {
-        const file = typeof req.payload?.file === 'string' ? req.payload.file : 'index.html';
+        const file = typeof req.payload?.file === 'string' ? req.payload.file : 'public/index.html';
         const cleanReq: LLMRequest = { ...req, payload: { ...(req.payload ?? {}), existing: undefined, instruction: undefined } };
-        if (file === 'index.html') out = mockHtml(cleanReq);
-        else if (file === 'styles.css') out = mockCss(cleanReq);
-        else out = mockJs(cleanReq);
+        if (file === 'public/index.html') out = mockHtml(cleanReq);
+        else if (file === 'public/styles.css') out = mockCss(cleanReq);
+        else if (file === 'public/app.js') out = mockJs(cleanReq);
+        else if (file === 'public/admin.html') out = mockAdminHtml(cleanReq);
+        else if (file === 'public/admin.js') out = mockAdminJs(cleanReq);
+        else if (file === 'server.js') out = mockServer(cleanReq);
+        else out = mockSql(cleanReq);
         break;
       }
       default:

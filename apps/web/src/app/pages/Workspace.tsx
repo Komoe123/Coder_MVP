@@ -55,7 +55,15 @@ const RUN_STATUS_STYLE: Record<RunStatus, string> = {
   cancelled: 'bg-slate-100 text-slate-600',
 };
 
-const FILE_LIST = ['index.html', 'styles.css', 'app.js'] as const;
+const FILE_LIST = [
+  'public/index.html',
+  'public/styles.css',
+  'public/app.js',
+  'public/admin.html',
+  'public/admin.js',
+  'server.js',
+  'db/schema.sql',
+] as const;
 
 function Spinner() {
   return (
@@ -125,7 +133,7 @@ export default function Workspace() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [rightTab, setRightTab] = useState<'preview' | 'code' | 'history'>('preview');
-  const [codeFile, setCodeFile] = useState<string>('index.html');
+  const [codeFile, setCodeFile] = useState<string>('public/index.html');
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [instruction, setInstruction] = useState('');
   const [busy, setBusy] = useState<string | null>(null);

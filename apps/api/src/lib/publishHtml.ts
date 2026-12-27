@@ -41,9 +41,12 @@ function stripLocalRefs(html: string): string {
 }
 
 export function buildPublishedHtml(files: Record<string, string>): string {
-  let html = files['index.html'] ?? '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"></head><body><div id="app"></div></body></html>';
-  const css = files['styles.css'] ?? '';
-  const js = files['app.js'] ?? '';
+  let html =
+    files['public/index.html'] ??
+    files['index.html'] ??
+    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"></head><body><div id="app"></div></body></html>';
+  const css = files['public/styles.css'] ?? files['styles.css'] ?? '';
+  const js = files['public/app.js'] ?? files['app.js'] ?? '';
   html = stripLocalRefs(html);
 
   const headInject = `<style>\n${css}\n</style>`;

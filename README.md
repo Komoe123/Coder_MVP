@@ -3,7 +3,7 @@
 > 参考 [atoms.dev](https://atoms.dev/) 的 AI 应用构建器 · MVP。
 > 当前进度：**T1–T12 已全部实现并部署到云服务器**（`http://<服务器IP>`，纯 HTTP 暂未启用 HTTPS）。
 > **v0.7 模型策略**：不设平台额度、平台不持有任何模型 Key；用户必须填写自己的大模型 API Key（OpenAI 兼容服务商），可在设置页配置**多份 Key / 模型**并在工作台随时切换；Key 只存浏览器本机，随单次请求经服务端内存转发，不落库、不写日志。
-> 方案文档见 `docs/atoms-mvp-plan.md`（v0.7），T1 清单见 `docs/T1-checklist.md`。
+> 方案文档见 `docs/atoms-mvp-plan.md`（v0.7），T1 清单见 `docs/T1-checklist.md`，**完整技术文档见 `docs/technical-doc.md`**，部署运维见 `docs/deploy.md`。
 
 ---
 

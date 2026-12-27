@@ -63,27 +63,63 @@ export const planSchema = z.object({
   files: z
     .array(
       z.object({
-        path: z.enum(['index.html', 'styles.css', 'app.js']),
+        path: z.enum([
+          'public/index.html',
+          'public/styles.css',
+          'public/app.js',
+          'public/admin.html',
+          'public/admin.js',
+          'server.js',
+          'db/schema.sql',
+        ]),
         role: z.string(),
       }),
     )
-    .min(3),
+    .min(7),
   routing: z.enum(['hash', 'single-view']),
   stateShape: z.record(z.string(), z.unknown()),
   storeKeys: z.array(z.string()),
   domContract: z.array(z.object({ id: z.string(), purpose: z.string() })),
   interactions: z.array(z.string()),
+  apiRoutes: z
+    .array(z.object({ method: z.string(), path: z.string(), auth: z.boolean(), purpose: z.string() }))
+    .optional(),
 });
 
 const iteratePlanSchema = z.object({
   changeSummary: z.string().max(200),
-  affect: z.array(z.enum(['html', 'css', 'js'])).min(1),
+  affect: z.array(z.enum(['html', 'css', 'js', 'admin_html', 'admin_js', 'server', 'sql'])).min(1),
 });
 
-const FILE_ORDER: Array<{ file: FileKey; path: 'index.html' | 'styles.css' | 'app.js' }> = [
-  { file: 'html', path: 'index.html' },
-  { file: 'css', path: 'styles.css' },
-  { file: 'js', path: 'app.js' },
+const FILE_ORDER: Array<{
+  file: FileKey;
+  path:
+    | 'public/index.html'
+    | 'public/styles.css'
+    | 'public/app.js'
+    | 'public/admin.html'
+    | 'public/admin.js'
+    | 'server.js'
+    | 'db/schema.sql';
+}> = [
+  { file: 'html', path: 'public/index.html' },
+  { file: 'css', path: 'public/styles.css' },
+  { file: 'js', path: 'public/app.js' },
+  { file: 'admin_html', path: 'public/admin.html' },
+  { file: 'admin_js', path: 'public/admin.js' },
+  { file: 'server', path: 'server.js' },
+  { file: 'sql', path: 'db/schema.sql' },
+];
+
+const DEFAULT_ROUTES = [
+  { method: 'GET', path: '/api/health', auth: false, purpose: '健康检查' },
+  { method: 'GET', path: '/api/data/:collection', auth: false, purpose: '读取数据' },
+  { method: 'POST', path: '/api/data/:collection', auth: true, purpose: '新增数据（需登录）' },
+  { method: 'PUT', path: '/api/data/:collection/:id', auth: true, purpose: '修改数据（需登录）' },
+  { method: 'DELETE', path: '/api/data/:collection/:id', auth: true, purpose: '删除数据（需登录）' },
+  { method: 'POST', path: '/api/auth/login', auth: false, purpose: '后台登录' },
+  { method: 'POST', path: '/api/auth/logout', auth: false, purpose: '后台退出' },
+  { method: 'GET', path: '/api/auth/me', auth: false, purpose: '当前登录态' },
 ];
 
 export type EmitFn = (event: BuildEvent) => void;
@@ -225,13 +261,17 @@ export async function generatePlan(
     );
     try {
       const parsed = planSchema.parse(parseJsonLoose(raw)) as BuildPlan;
-      // 保证三文件齐全（宽容处理模型少写/重复）
+      // 保证五文件齐全（宽容处理模型少写/重复）
       const files = FILE_ORDER.map(({ path }) => {
         const hit = parsed.files.find((f) => f.path === path);
         return { path, role: hit?.role ?? `负责 ${path}` };
       });
-      const plan: BuildPlan = { ...parsed, files };
-      emit({ type: 'stage_done', stage: 'plan', summary: '3 个文件 · hash 路由 · appStore 存储' });
+      const plan: BuildPlan = {
+        ...parsed,
+        files,
+        apiRoutes: parsed.apiRoutes && parsed.apiRoutes.length > 0 ? parsed.apiRoutes : DEFAULT_ROUTES,
+      };
+      emit({ type: 'stage_done', stage: 'plan', summary: '7 个文件 · 前台 + 后台 + Express 服务端 + Postgres 数据表' });
       return { plan, usage };
     } catch (err) {
       if (attempt === 1) {
@@ -290,7 +330,7 @@ export async function generateFiles(
     throwIfAborted(signal);
     files[path] = await generateOneFile(provider, file, ctx, emit, usage, signal);
   }
-  emit({ type: 'stage_done', stage: 'code', summary: '三个文件已生成' });
+  emit({ type: 'stage_done', stage: 'code', summary: '七个文件已生成' });
   return { files, usage };
 }
 

@@ -97,13 +97,28 @@ export interface BuildSpec {
   outOfScope: string[];
 }
 
+/** 生成物固定文件集合（全栈：前台 public/*、后台 public/admin.*、Node 服务端 server.js、建表 db/schema.sql） */
+export const APP_FILES = [
+  'public/index.html',
+  'public/styles.css',
+  'public/app.js',
+  'public/admin.html',
+  'public/admin.js',
+  'server.js',
+  'db/schema.sql',
+] as const;
+
+export type AppFilePath = (typeof APP_FILES)[number];
+
 export interface BuildPlan {
-  files: Array<{ path: 'index.html' | 'styles.css' | 'app.js'; role: string }>;
+  files: Array<{ path: AppFilePath; role: string }>;
   routing: 'hash' | 'single-view';
   stateShape: Record<string, unknown>;
   storeKeys: string[];
   domContract: Array<{ id: string; purpose: string }>;
   interactions: string[];
+  /** 服务端接口契约（全栈生成物）：每个路由的路径、方法、是否要求后台登录 */
+  apiRoutes?: Array<{ method: string; path: string; auth: boolean; purpose: string }>;
 }
 
 export type RunKind = 'initial' | 'iterate';

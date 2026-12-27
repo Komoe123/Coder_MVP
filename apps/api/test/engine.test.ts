@@ -21,7 +21,7 @@ import { makeByokTestConfig } from './testConfig.js';
 const IDEA = '帮我做一个社区咖啡店官网，有菜单和预约表单';
 
 describe('内置演示引擎跑通完整流水线', () => {
-  it('spec → plan → 三文件 → 校验 → 颜色迭代', async () => {
+  it('spec → plan → 七文件（全栈）→ 校验 → 颜色迭代', async () => {
     const provider = new MockProvider('mock-builder-v1');
     const events: BuildEvent[] = [];
     const emit = (e: BuildEvent): void => {
@@ -34,34 +34,58 @@ describe('内置演示引擎跑通完整流水线', () => {
     expect(events.some((e) => e.type === 'spec_ready')).toBe(true);
 
     const { plan } = await pipeline.generatePlan(provider, IDEA, spec, emit);
-    expect(plan.files.map((f) => f.path)).toEqual(['index.html', 'styles.css', 'app.js']);
+    expect(plan.files.map((f) => f.path)).toEqual([
+      'public/index.html',
+      'public/styles.css',
+      'public/app.js',
+      'public/admin.html',
+      'public/admin.js',
+      'server.js',
+      'db/schema.sql',
+    ]);
 
     const { files } = await pipeline.generateFiles(provider, { idea: IDEA, spec, plan }, emit);
-    expect(Object.keys(files).sort()).toEqual(['app.js', 'index.html', 'styles.css']);
+    expect(Object.keys(files).sort()).toEqual([
+      'db/schema.sql',
+      'public/admin.html',
+      'public/admin.js',
+      'public/app.js',
+      'public/index.html',
+      'public/styles.css',
+      'server.js',
+    ]);
     expect(validateFiles(files)).toEqual([]);
-    expect(events.filter((e) => e.type === 'file_done')).toHaveLength(3);
+    expect(files['server.js']).toContain('/api/health');
+    expect(files['db/schema.sql']).toContain('CREATE TABLE');
+    expect(events.filter((e) => e.type === 'file_done')).toHaveLength(7);
 
     const iter = await pipeline.iterateFiles(
       provider,
       { idea: IDEA, spec, plan, files, instruction: '把主色改成墨绿' },
       emit,
     );
-    expect(iter.changed).toEqual(['styles.css']);
-    expect(iter.files['styles.css']).toContain('--primary: #047857');
+    expect(iter.changed).toEqual(['public/styles.css']);
+    expect(iter.files['public/styles.css']).toContain('--primary: #047857');
     expect(validateFiles(iter.files)).toEqual([]);
     expect(iter.changeSummary).toContain('墨绿');
   });
 
-  it('校验能发现缺文件 / JS 语法错 / CSS 花括号不配对', () => {
+  it('校验能发现缺文件 / JS 语法错 / CSS 花括号不配对 / 后端缺健康检查', () => {
     const bad = validateFiles({
-      'index.html': '<html><body><div id="app"></div></body></html>',
-      'styles.css': 'body { color: red; ',
-      'app.js': 'function broken( {',
+      'public/index.html': '<html><body><div id="app"></div></body></html>',
+      'public/styles.css': 'body { color: red; ',
+      'public/app.js': 'function broken( {',
+      'public/admin.html': '<html><body><input type="password" /></body></html>',
+      'public/admin.js': 'function broken( {',
+      'server.js': 'const x = 1;',
+      'db/schema.sql': '-- empty',
     });
     const files = bad.map((b) => b.file);
-    expect(files).toContain('index.html');
-    expect(files).toContain('styles.css');
-    expect(files).toContain('app.js');
+    expect(files).toContain('public/index.html');
+    expect(files).toContain('public/styles.css');
+    expect(files).toContain('public/app.js');
+    expect(files).toContain('server.js');
+    expect(files).toContain('db/schema.sql');
     const missing = validateFiles({});
     expect(missing.map((i) => i.message).join('|')).toContain('缺少');
   });

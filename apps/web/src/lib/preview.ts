@@ -19,13 +19,27 @@ function stripLocalRefs(html: string): string {
     .replace(/<script[^>]*src=["']\.?\/?app\.js["'][^>]*>\s*<\/script>/gi, '');
 }
 
-/** 把三文件拼成可放进 iframe srcDoc 的单个 HTML（内联样式 / 脚本 + 内存版 appStore） */
+/** 全栈生成物的前台文件路径（旧版本的三文件命名也做兼容读取） */
+export function pickFrontFiles(files: Record<string, string>): {
+  html: string;
+  css: string;
+  js: string;
+} {
+  return {
+    html: files['public/index.html'] ?? files['index.html'] ?? '',
+    css: files['public/styles.css'] ?? files['styles.css'] ?? '',
+    js: files['public/app.js'] ?? files['app.js'] ?? '',
+  };
+}
+
+/** 把前台三文件拼成可放进 iframe srcDoc 的单个 HTML（内联样式 / 脚本 + 内存版 appStore） */
 export function buildPreviewDoc(files: Record<string, string>): string {
+  const front = pickFrontFiles(files);
   let html =
-    files['index.html'] ??
+    front.html ||
     '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"></head><body><div id="app"></div></body></html>';
-  const css = files['styles.css'] ?? '';
-  const js = files['app.js'] ?? '';
+  const css = front.css;
+  const js = front.js;
   html = stripLocalRefs(html);
 
   const headInject = `<style>\n${css}\n</style>`;
@@ -38,15 +52,24 @@ export function buildPreviewDoc(files: Record<string, string>): string {
   return html;
 }
 
-/** 前端本地打包导出 ZIP：只含三文件 + README（白名单，绝不带设置 / Key） */
+/** 前端本地打包导出 ZIP：按生成物文件白名单打包（绝不带设置 / Key） */
 export async function downloadZip(title: string, versionNo: number, files: Record<string, string>): Promise<void> {
   const zip = new JSZip();
-  zip.file('index.html', files['index.html'] ?? '');
-  zip.file('styles.css', files['styles.css'] ?? '');
-  zip.file('app.js', files['app.js'] ?? '');
+  const paths = [
+    'server.js',
+    'public/index.html',
+    'public/styles.css',
+    'public/app.js',
+    'public/admin.html',
+    'public/admin.js',
+    'db/schema.sql',
+  ];
+  for (const p of paths) {
+    zip.file(p, files[p] ?? '');
+  }
   zip.file(
     'README.md',
-    `# ${title}\n\n由 Atoms Builder 导出 · 版本 v${versionNo} · ${new Date().toISOString()}\n\n## 本地运行\n\n解压后直接用浏览器打开 index.html 即可（纯静态，无构建步骤）。\n`,
+    `# ${title}\n\n由 Atoms Builder 导出 · 版本 v${versionNo} · ${new Date().toISOString()}\n\n## 本地运行\n\n这是一个 Node.js + Express 全栈应用：\n\n\`\`\`bash\nnpm install express pg\nexport DATABASE_URL=postgres://user:pass@localhost:5432/mydb\npsql "$DATABASE_URL" -f db/schema.sql\nexport ADMIN_PASSWORD=change-me\nPORT=3000 node server.js\n\`\`\`\n\n访问 http://localhost:3000/ 看前台，http://localhost:3000/admin 进后台。\n`,
   );
   const blob = await zip.generateAsync({ type: 'blob' });
   const url = URL.createObjectURL(blob);
