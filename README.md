@@ -1,7 +1,7 @@
 # Atoms MVP
 
 > 参考 [atoms.dev](https://atoms.dev/) 的 AI 应用构建器 · MVP。
-> 当前进度：**T1 工程骨架 + 一键本地环境**（本地纯 HTTP，暂不启用 HTTPS）。
+> 当前进度：**T1 工程骨架 + T2 访客会话 / 7 张业务表 / 项目 CRUD** 已完成并在云服务器上线（纯 HTTP，暂不启用 HTTPS）。
 > 方案文档见 `docs/atoms-mvp-plan.md`（v0.5），任务清单见 `docs/T1-checklist.md`。
 
 ---
@@ -141,7 +141,7 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 |---|---|
 | `pnpm build` | 依次构建 shared → api → web |
 | `pnpm typecheck` | 全仓 TypeScript 类型检查 |
-| `pnpm test` | 运行全部单测（api 目前 13 个：配置校验 7 + 探活与错误处理 6） |
+| `pnpm test` | 运行全部单测（api 目前 25 个：配置 7 + 探活与错误处理 6 + 会话与项目 12） |
 | `pnpm dev` | 本机并行启动 api(:3000) + web(:5173)（热更新） |
 | `pnpm db:generate` | 改了 `apps/api/src/db/schema.ts` 后生成迁移 SQL 到 `apps/api/drizzle/` |
 | `pnpm db:migrate` | 对 `.env` 里的 `DATABASE_URL` 执行迁移（容器内由 entrypoint 自动执行） |
@@ -168,9 +168,19 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 - **改表结构后忘了生成迁移**：`pnpm db:generate` → 重启 `api` 容器（entrypoint 会自动跑迁移）。
 - **本机没有 Docker**：只能跑 `pnpm dev` 验证前端与 API 的降级路径；完整验收需要 Docker。
 
-## 范围边界（T1 不包含）
+## 已实现接口（T1 / T2）
 
-- 业务表与接口（T2）、模型调用与 prompt（T3）、服务端生成调度与 SSE（T4）、自动修复（T5）、工作台与预览沙箱（T6）、版本迭代（T7）、发布与导出（T8）、配额 / 限流 / 访问码（T9）、BYOK（T10）、部署上线与备份监控（T11）、**源码提交到 Git（T12）**。
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /healthz` | 存活 + 数据库连通（异常返回 503） |
+| `POST /api/session/bootstrap` | 确保访客 Cookie（`vsid`，HttpOnly / SameSite=Lax，库里只存 sha256） |
+| `GET /api/projects` · `POST /api/projects` | 当前访客的项目列表 / 新建（body `{ idea, title? }`，标题缺省自动派生） |
+| `GET /api/projects/:id` · `PATCH` · `DELETE` | 详情 / 改名（`{ title }`）/ 删除；归属校验失败一律 404 |
+
+## 范围边界（T1 已完成；以下为尚未实现的后续任务）
+
+- 已完成：T1 工程骨架与部署、T2 访客会话 + 7 张表（`visitors / projects / project_versions / project_messages / generation_runs / run_events / published_sites`）+ 项目 CRUD（API 与前端）。
+- 未实现：模型调用与 prompt（T3）、服务端生成调度与 SSE（T4）、自动修复（T5）、工作台与预览沙箱（T6）、版本迭代（T7）、发布与导出（T8）、配额 / 限流 / 访问码（T9）、BYOK（T10）、部署上线与备份监控（T11）、**源码提交到 Git（T12）**。
 - 不做 HTTPS（T11 上线时启用 Caddy 自动 HTTPS）、不做 CI/CD、K8s、Redis、多环境。
 
 ## 后续：源码提交到 Git（T12 预告：默认内置 Git MCP）
