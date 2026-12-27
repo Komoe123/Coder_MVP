@@ -35,7 +35,7 @@ systemctl enable --now docker
 mkdir -p /opt/atoms-mvp && tar xzf atoms-mvp.tgz -C /opt/atoms-mvp && cd /opt/atoms-mvp
 cp .env.example .env && chmod 600 .env
 # 编辑 .env：POSTGRES_PASSWORD、DATABASE_URL（与密码一致）、SESSION_SECRET（openssl rand -hex 32）、
-#           APP_BASE_URL、HTTP_PORT=80、BYOK_ALLOWED_HOSTS（必填：允许用户手填的接口域名白名单，逗号分隔）
+#           APP_BASE_URL、HTTP_PORT=80（BYOK 的 Base URL 不设域名白名单，旧 .env 里的 BYOK_ALLOWED_HOSTS 会被忽略）
 # 可选：TRIAL_ACCESS_CODE（试用访问码）、GIT_ALLOWED_HOSTS
 # 沙箱（v0.8）：SANDBOX_ENABLED=true、SANDBOX_NETWORK=atoms-apps、SANDBOX_NETWORK_INTERNAL=false、
 #   SANDBOX_PORT_BASE=18100、SANDBOX_HOST_PATH=/opt/atoms-sandbox、SANDBOX_DB_HOST=postgres、
@@ -162,9 +162,9 @@ docker tag atoms-mvp-api:latest atoms-mvp-api:prev && docker tag atoms-mvp-caddy
 |---|---|
 | 首页打不开 / 502 | `docker compose ps` → `docker compose logs caddy --tail 50` → `docker compose logs api --tail 50` |
 | `/healthz` 返回 503 `db:down` | `docker compose ps postgres`；`docker compose logs postgres --tail 50`；检查 `.env` 中 `POSTGRES_PASSWORD` 与 `DATABASE_URL` 是否一致；磁盘是否已满 |
-| `api` 启动即退出 | `docker compose logs api`：多为 `.env` 缺项或格式错（配置校验 fail-fast，如 `BYOK_ALLOWED_HOSTS` 未配置 / 不是合法域名） |
+| `api` 启动即退出 | `docker compose logs api`：多为 `.env` 缺项或格式错（配置校验 fail-fast，如 `SESSION_SECRET` 过短、`DATABASE_URL` 非法） |
 | 点生成提示「尚未填写大模型 API Key」 | 前端本机没有配置；到「设置 → 大模型 API Key」重新添加 |
-| 点生成提示「Base URL 域名 xxx 不在平台允许的列表内」 | 服务端 `BYOK_ALLOWED_HOSTS` 没有包含用户手填的接口域名；把它加进 `.env` 后 `docker compose up -d api` 重启生效（或使用 `*.example.com` / `*`） |
+| 设置页 Base URL 保存 / 测试连接失败 | v0.9 起不设域名白名单，任意公网 https 接口均可；若被拒绝，检查是否为 `https://`、是否用了 IP 字面量、是否含账号密码或查询串、域名是否能解析到公网地址 |
 | 点生成提示「Base URL 不能直接使用 IP 地址 / 必须以 https:// 开头 / 指向内网地址」 | 属于 SSRF 防护：只能填写公网 https 域名，不能填 IP、http、带账号密码或指向内网 / 云元数据的地址 |
 | 生成失败 `PROVIDER_*` | 到设置页「测试连接」；按错误码处理：401 Key 无效、429 限流、402 余额不足、404 多为 Base URL 路径不对（通常需要以 `/v1` 结尾）、网络不可达 |
 | 生成后停在「等待确认方案」但刷新后无法确认 | 服务重启会丢失内存中的 Key（BYOK 不留存服务端），重新生成方案即可 |

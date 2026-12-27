@@ -1,6 +1,6 @@
 # Atoms MVP · 完整技术文档
 
-> 版本：v0.8.0（对应代码 commit `c5b8cfb` 之后，含 ADR-007 全栈与沙箱落地） · 应用版本号 `0.1.0`
+> 版本：v0.9.0（对应代码 commit `edadd5c`，含 ADR-007 全栈与沙箱落地；v0.9 移除 BYOK Base URL 域名白名单，任意公网 https 接口可配置） · 应用版本号 `0.1.0`
 > 适用对象：接手维护 / 二次开发的工程师、部署与运维负责人
 > 相关文档：`docs/adr-007-app-sandbox.md`（全栈沙箱架构决策）、`docs/atoms-mvp-plan.md`（产品与方案演进，含 ADR）、`docs/deploy.md`（部署运维手册）、`README.md`（快速开始）
 
@@ -19,7 +19,7 @@
 | **无登录** | 不设账号密码体系；首次 `/api/*` 请求由服务端签发匿名访客 Cookie `vsid`（HttpOnly / SameSite=Lax / 180 天），库中只存其 SHA-256 |
 | **无平台额度、纯 BYOK** | 平台不持有任何大模型 Key、不计费；用户必须在设置页填写自己的 **Base URL + 模型名 + API Key** 才能生成 |
 | **可配置多份模型 Key** | 浏览器 `localStorage`（`atoms.byok.v3`）保存多条配置，工作台顶部可随时切换当前配置 |
-| **模型服务地址手填** | 设置页没有服务商下拉框，用户直接填 OpenAI 兼容 Base URL；服务端用域名白名单 + SSRF 规则校验 |
+| **模型服务地址手填** | 设置页没有服务商下拉框，用户直接填 OpenAI 兼容 Base URL；不设域名白名单，任意公网 https 接口均可，服务端仍用 https / 非 IP / DNS 解析 / 禁重定向做 SSRF 防护 |
 | **源码可提交 Git** | 内置 `git_mcp`（`git_whoami / git_ensure_repo / git_commit_files / git_push`），用户只填账户 + Token，仓库自动创建/复用 |
 | **生成物为全栈多文件应用** | 固定七文件：`public/index.html`、`public/styles.css`、`public/app.js`、`public/admin.html`、`public/admin.js`、`server.js`、`db/schema.sql`（另可导出/提交 README）；每应用独立容器 + 独立端口 + 独立 Postgres schema |
 | **每应用独立运行时沙箱** | 平台经 `/var/run/docker.sock` 为每个项目拉起 `atoms-app-runtime:latest` 容器（非 root 1000:1000、只读根、限 256MB/0.5CPU/128 pids、CapDrop ALL），独立宿主端口 `18100+`，独立 schema `app_<16位hex>` |
@@ -325,7 +325,7 @@ visitors 1──n projects 1──n project_versions
 #### 5.2.1 接口明细（请求 / 响应）
 
 - **`GET /healthz`**：`SELECT 1` 成功 → 200 `{ ok:true, version, uptimeMs, checks:{db:"up"}, ts }`；否则 503 且 `ok:false, db:"down"`。
-- **`POST /api/session/bootstrap`**：返回 `SessionBootstrapResponse`：`{ ok:true, accessRequired, byokRequired:true, byokAllowedHosts:string[] }`。`accessRequired = 配置了 TRIAL_ACCESS_CODE 且当前 Cookie 未通过访问码校验`。注意响应中**没有** `byokProviders / quota / modelModes`（v0.7 起已移除，e2e 断言其不存在）。
+- **`POST /api/session/bootstrap`**：返回 `SessionBootstrapResponse`：`{ ok:true, accessRequired, byokRequired:true }`（v0.9 起已移除 `byokAllowedHosts`）。`accessRequired = 配置了 TRIAL_ACCESS_CODE 且当前 Cookie 未通过访问码校验`。注意响应中**没有** `byokProviders / quota / modelModes`（v0.7 起已移除，e2e 断言其不存在）。
 - **`POST /api/access-code`**：body `{ code }`；限流 10 次 / 10 分钟 / IP；校验失败 403 `ACCESS_CODE_REQUIRED`；成功设置 `tpass` Cookie（HMAC-SHA256(`trial:${code}`, `SESSION_SECRET`)，30 天）。
 - **项目 CRUD**：`idea` 4–4000 字、`title` ≤80 字；未给 title 时取想法首行压缩后前 24 字；id 非 UUID 直接 404；所有查询带 `visitor_id` 过滤，越权统一 404；删除返回 204（204 无响应体，前端 `request()` 特判）。
 - **`POST /api/projects/:id/spec`**：先 `precheckRun`（见 §5.3），再 `createSpecRun`，返回 201 `{ runId }`。
@@ -356,7 +356,7 @@ visitors 1──n projects 1──n project_versions
 1. 取 `visitorId`（无则 404）。
 2. 访问码校验（`isAccessGranted`）→ 未通过 403 `ACCESS_CODE_REQUIRED`。
 3. `resolveActiveModel(readModelHeaders(headers), config)`：
-   - `validateByokBaseUrl`：空 → 400 `API_KEY_REQUIRED`；格式 / 协议 / 凭据 / 查询串 / IP / 白名单不过 → 400 `BASE_URL_NOT_ALLOWED`。
+   - `validateByokBaseUrl`：空 → 400 `API_KEY_REQUIRED`；格式 / 协议 / 凭据 / 查询串 / IP 不过 → 400 `BASE_URL_NOT_ALLOWED`（不设域名白名单）。
    - 模型名、Key 缺失 → 400 `API_KEY_REQUIRED`；超长（model>200、key>500）→ 400 `VALIDATION_FAILED`。
 4. `assertByokTargetResolvesPublic(baseUrl)`：DNS 解析失败或任一地址为内网 → 400 `BASE_URL_NOT_ALLOWED`。
 5. IP 限流（滑动窗口 `IP_HOURLY_RATE_LIMIT`，默认 30 次 / 小时）→ 429 `RATE_LIMITED`。
@@ -568,18 +568,16 @@ type BuildEvent =
 5. 含 `username` / `password` → 400 `BASE_URL_NOT_ALLOWED`。
 6. 含 `search` / `hash` → 400 `BASE_URL_NOT_ALLOWED`。
 7. 主机名为空 → 400；主机名是 IP（`isIP(host) !== 0`，含 IPv6）→ 400 `BASE_URL_NOT_ALLOWED`。
-8. `isHostAllowed(host, allowedHosts)`：规则支持精确域名、`*.example.com`（含自身与所有子域）、`*`（任意公网 https 域名，不推荐）；不匹配 → 400（文案含域名与 `BYOK_ALLOWED_HOSTS` 提示）。
-9. 规范化：`${url.origin}${pathname 去掉末尾斜杠}`。
+8. 规范化：`${url.origin}${pathname 去掉末尾斜杠}`。**不设域名白名单**（v0.9 移除 `BYOK_ALLOWED_HOSTS` 与 `isHostAllowed`），任意公网 https 域名均可配置（含百炼专属地址 `https://llm-xxx.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` 等）。
 
 `assertByokTargetResolvesPublic(baseUrl)`：用 `dns/promises.lookup(host, { all:true, verbatim:true })`；解析失败 / 无结果 → 400；解析结果任一为内网 / 环回 / 链路本地 / 元数据 / 保留地址 → 400「指向内网地址，已被拒绝」。私网判定覆盖：IPv4 `0/8、10/8、100.64/10、127/8、169.254/16、172.16/12、192.0.0/24、192.168/16、198.18/15、224/4、240/4`；IPv6 `::`、`::1`、`fc00::/7`、`fe80::/10`、IPv4 映射 `::ffff:a.b.c.d`、NAT64 `64:ff9b::/96`（按其内嵌 IPv4 再判）；无法识别的格式一律视为危险。
 
-### 7.3 `BYOK_ALLOWED_HOSTS` 解析
+### 7.3 域名白名单已移除（v0.9）
 
-- 推荐格式：逗号（兼容空白、中文逗号、分号）分隔的域名，如 `api.deepseek.com,api.openai.com`；也接受直接粘贴完整 URL（自动取 hostname）。
-- 兼容 v0.7 旧 JSON 数组格式（元素可为字符串或含 `baseUrl` / `host` 的对象）。
-- 规范化：小写、去末尾斜杠、校验主机名字符（`^(\*|\*\.[a-z0-9.-]+|[a-z0-9.-]+)$`）、禁止 `..`、首尾点；非法抛 `ConfigError`。
-- 启动时校验结果非空，否则 `ConfigError` 并退出（fail-fast）。
-- 线上 `.env` 当前配置 12 个域名：`api.deepseek.com, api.openai.com, openrouter.ai, api.siliconflow.cn, api.moonshot.cn, api.minimax.chat, open.bigmodel.cn, dashscope.aliyuncs.com, api.groq.com, generativelanguage.googleapis.com, api.x.ai, api.mistral.ai`。
+- v0.9 起取消 `BYOK_ALLOWED_HOSTS`：设置页可填任意公网 https 的 OpenAI 兼容接口，无需部署者维护域名清单。
+- 旧 `.env` 中残留的 `BYOK_ALLOWED_HOSTS` 会被 `loadConfig` 忽略（不校验、不导致启动失败），可直接删除。
+- 安全边界仍在：仅 https、禁止 IP 字面量 / 账号密码 / 查询串 / 锚点、出站前 DNS 解析结果不得为内网 / 环回 / 元数据地址、`redirect: 'error'` 禁止 30x、出站超时限制。
+- 若需重新收紧到指定域名，可在 `validateByokBaseUrl` 里恢复主机匹配逻辑（历史实现见 git 提交 `edadd5c` 之前版本）。
 
 ### 7.4 前端配置存储与预校验（`apps/web/src/lib/settings.ts`）
 
@@ -587,7 +585,7 @@ type BuildEvent =
 - 自动迁移：`atoms.byok.v2`（服务商下拉时代，按内置映射 `providerId → baseUrl` 补全）与 `atoms.byok.v1`（单 Key 时代）在读取时迁移为 v3 并删除旧键。
 - 提供 `listByokEntries / getActiveByok / setActiveByok / addByokEntry / removeByokEntry / updateByokEntry / hasByokConfig / entryLabel / maskKey / buildModelHeaders / buildByokTestHeaders`。
 - `normalizeBaseUrl`：去首尾空格、缺协议自动补 `https://`、去末尾斜杠；`baseUrlHost` 取主机名展示；`entryLabel` 优先自定义名称，否则「域名 · 模型」；`maskKey` 展示为前 3 后 4。
-- `validateBaseUrlInput(raw, allowedHosts)`：**与后端同口径**的前端预校验（https、无凭据、无查询串/锚点、非 IP、命中 `byokAllowedHosts`），在提交前给出可读错误，减少无效请求。`byokAllowedHosts` 来自 `POST /api/session/bootstrap`。
+- `validateBaseUrlInput(raw)`：**与后端同口径**的前端预校验（https、无凭据、无查询串/锚点、非 IP，不限域名），在提交前给出可读错误，减少无效请求。
 - **注意**：`localStorage` 是明文存储，Key 的安全性依赖浏览器与本机环境；页面无任何上报或分析脚本。
 
 ---
@@ -681,7 +679,7 @@ type BuildEvent =
 |---|---|
 | 访客身份 | 匿名 Cookie `vsid`（32 字节随机 hex，HttpOnly，SameSite=Lax，180 天）；库中仅存 sha256；所有项目 / 版本 / 运行 / 发布 / Git 接口按 `visitor_id` 过滤，越权与不存在统一 404（不泄露存在性） |
 | 请求体 | zod 校验（长度、正则、枚举、UUID 格式）；非法 id 直接 404，避免进入 DB 查询 |
-| 模型调用（BYOK） | 必须 https、无凭据/查询串/锚点、禁止 IP、域名白名单、DNS 解析后禁内网、禁止重定向；Key 仅请求头传入，内存使用，不落库不写日志 |
+| 模型调用（BYOK） | 必须 https、无凭据/查询串/锚点、禁止 IP、DNS 解析后禁内网、禁止重定向（不限域名，无白名单）；Key 仅请求头传入，内存使用，不落库不写日志 |
 | Git Token | 仅请求头 `X-Git-Token`；子进程环境变量 `http.extraHeader`；不写 URL / `.git/config`；stderr 脱敏后归类；`git_pushes` 不存 Token |
 | 生成物执行 | **每应用独立 Docker 容器**：`atoms-app-runtime:latest`，`USER 1000:1000`、只读根 + 只读 `/app` 挂载 + tmpfs `/tmp`、`--cap-drop ALL`、`no-new-privileges`、限内存 256MB/CPU 0.5/pids 128；独立宿主端口 `18100+` 即独立源；后台登录独立于平台（`ADMIN_PASSWORD` + `SESSION_SECRET` 注入环境变量，AES-256-GCM 密文存库）；生成物容器**不可**接触宿主 docker.sock |
 | 发布页隔离 | `GET /p/:slug` 302 到沙箱独立端口（独立源，读不到主站 Cookie）；旧快照兜底仍带 `PUBLISH_CSP`（`sandbox allow-scripts allow-forms allow-modals allow-popups; default-src 'none'; …`）+ `nosniff` + `no-referrer` + `no-store` |
@@ -694,7 +692,7 @@ type BuildEvent =
 
 | 威胁 | 对策 |
 |---|---|
-| 用户 Base URL 被用于 SSRF 打内网 / 云元数据 | 域名白名单 + 禁 IP + https + DNS 解析校验 + 禁止重定向；`byok/test` 同样走完整校验 |
+| 用户 Base URL 被用于 SSRF 打内网 / 云元数据 | 不限域名（v0.9 移除白名单）+ 禁 IP 字面量 + 仅 https + 出站前 DNS 解析禁内网/环回/元数据 + 禁止重定向；`byok/test` 同样走完整校验 |
 | Key 在服务端泄露 | 不落库、不进日志（pino redact）、不进 prompt、不进导出包 / 发布快照 / Git 仓库；内存中仅保留至 run 终态（`awaiting_confirm` 保留到确认） |
 | 发布页 XSS / 越权访问主站 | CSP `sandbox` 不透明源 + `default-src 'none'`；主站与发布页不同路径、无共享存储 |
 | 枚举他人项目 / 运行 | uuid v4 + 归属过滤 + 失败统一 404 |
@@ -733,7 +731,7 @@ type BuildEvent =
 | `MAX_CONCURRENT_RUNS` | 否 | `3` | 全局并发生成上限 |
 | `IP_HOURLY_RATE_LIMIT` | 否 | `30` | 每 IP 每小时生成次数 |
 | `TRIAL_ACCESS_CODE` | 否 | 空（不需要访问码） | 设置后须持 `tpass` Cookie 才能生成 |
-| `BYOK_ALLOWED_HOSTS` | **是**（至少 1 个） | — | 逗号分隔域名白名单 / `*.suffix` / `*` / 旧 JSON 数组 |
+| `BYOK_ALLOWED_HOSTS` | 否（v0.9 已移除） | — | 旧 `.env` 残留会被忽略，不再校验 |
 | `GIT_ALLOWED_HOSTS` | 否 | 空（关闭 Git） | 如 `github.com`；不在其中则 `GIT_HOST_NOT_ALLOWED` |
 | `GIT_REPO_PREFIX` | 否 | `atoms-` | 自动建仓的默认前缀 |
 | `GIT_DEFAULT_VISIBILITY` | 否 | `private` | `private|public` |
@@ -782,8 +780,8 @@ type BuildEvent =
 
 | 文件 | 数量 | 覆盖内容 |
 |---|---|---|
-| `test/config.test.ts` | 13 | 必填校验、`BYOK_ALLOWED_HOSTS` 解析（逗号 / 旧 JSON / 通配 / 非法）、`GIT_*` 默认值、fail-fast 等 |
-| `test/byokBaseUrl.test.ts` | 7 | `validateByokBaseUrl`（https、IP、白名单、查询串、凭据）、`isHostAllowed`、私网 IP 判定、合法地址通过 |
+| `test/config.test.ts` | 9 | 必填校验、移除白名单后旧变量被忽略、`GIT_*` 默认值、fail-fast 等 |
+| `test/byokBaseUrl.test.ts` | 7 | `validateByokBaseUrl`（https、IP、查询串、凭据、任意公网域名通过）、私网 IP 判定、DNS 解析校验（已移除 `isHostAllowed`） |
 | `test/engine.test.ts` | 6 | `MockProvider` 跑通 spec→plan→**七文件**→校验→迭代；校验规则（缺文件 / JS 语法 / CSS 花括号 / 后台与 server 规则）；OpenAI Provider 的 401/400 降级；发布 HTML 与 CSP；Git 的 `resolveGitPlatform / mapGitFailure / redactSecrets / authConfigEnv`；`readModelHeaders / resolveActiveModel` |
 | `test/health.test.ts` | 6 | `/healthz` 200/503、404 契约、错误处理、日志脱敏配置 |
 | `test/projects.test.ts` | 12 | `bootstrap` 响应形状、访客 Cookie、项目 CRUD、越权 404、输入校验、访问码流程 |
@@ -794,7 +792,7 @@ type BuildEvent =
 
 ### 13.2 线上 e2e（`.workbuddy/tools/e2e-byok.mjs`，14 项全 PASS）
 
-对线上 `http://<服务器IP>` 执行：`/healthz` 200 且 db up；bootstrap 含 `byokRequired:true` 与 `byokAllowedHosts`，且不含 `byokProviders/quota/modelModes`；创建项目 201；`/spec` 缺全部模型头 → 400 `API_KEY_REQUIRED`；缺 Base URL → 400 `API_KEY_REQUIRED`；http Base URL → 400 `BASE_URL_NOT_ALLOWED`；IP Base URL → 400 `BASE_URL_NOT_ALLOWED`；非白名单域名 → 400 `BASE_URL_NOT_ALLOWED`；缺模型名 → 400 `API_KEY_REQUIRED`；缺 Key → 400 `API_KEY_REQUIRED`；`/iterate` 缺头 → 400 `API_KEY_REQUIRED`；`/byok/test` 假 Key → 非 500 且返回可读 code；`/byok/test` 非白名单 → 400 `BASE_URL_NOT_ALLOWED`（不发外网请求）；删除项目 204。
+对线上 `http://<服务器IP>` 执行：`/healthz` 200 且 db up；bootstrap 返回 `byokRequired:true`，且不含 `byokProviders/quota/modelModes`（v0.9 起也不含 `byokAllowedHosts`）；创建项目 201；`/spec` 缺全部模型头 → 400 `API_KEY_REQUIRED`；缺 Base URL → 400 `API_KEY_REQUIRED`；http Base URL → 400 `BASE_URL_NOT_ALLOWED`；IP Base URL → 400 `BASE_URL_NOT_ALLOWED`；非白名单域名 → 400 `BASE_URL_NOT_ALLOWED`；缺模型名 → 400 `API_KEY_REQUIRED`；缺 Key → 400 `API_KEY_REQUIRED`；`/iterate` 缺头 → 400 `API_KEY_REQUIRED`；`/byok/test` 假 Key → 非 500 且返回可读 code；`/byok/test` 非白名单 → 400 `BASE_URL_NOT_ALLOWED`（不发外网请求）；删除项目 204。
 
 ### 13.3 已完成的运行验证
 
@@ -822,7 +820,7 @@ type BuildEvent =
 ### 14.1 服务器现状（截至本文档版本）
 
 - 地址：`<服务器IP>`（当前纯 HTTP 80）；部署目录 `/opt/atoms-mvp`（由 git archive 包解压，`docker compose up -d --build` 启动）。
-- `.env`：BYOK-only，含 12 域名白名单；已清理旧的 `PLATFORM_*` 变量；历史备份在服务器用户主目录的 `.env` 备份文件中；**v0.8 追加沙箱段**（`SANDBOX_ENABLED=true`、`SANDBOX_NETWORK=atoms-apps`、`SANDBOX_NETWORK_INTERNAL=false`、`SANDBOX_INTERNAL_PROBE=true`、`SANDBOX_HOST_PATH=/opt/atoms-sandbox`、`SANDBOX_DB_HOST=postgres`、`DOCKER_SOCKET_GID=<socket gid>`）。
+- `.env`：BYOK-only，v0.9 已删除 `BYOK_ALLOWED_HOSTS` 行；已清理旧的 `PLATFORM_*` 变量；历史备份在服务器用户主目录的 `.env` 备份文件中；**v0.8 追加沙箱段**（`SANDBOX_ENABLED=true`、`SANDBOX_NETWORK=atoms-apps`、`SANDBOX_NETWORK_INTERNAL=false`、`SANDBOX_INTERNAL_PROBE=true`、`SANDBOX_HOST_PATH=/opt/atoms-sandbox`、`SANDBOX_DB_HOST=postgres`、`DOCKER_SOCKET_GID=<socket gid>`）。
 - 沙箱运行时：`atoms-app-runtime:latest` 已构建；`/opt/atoms-sandbox` 属主 `1000:1000`；安全组已放行 `18100–20000`；`atoms-apps` 网络已建立并接入 `atoms-mvp-api-1` 与 `atoms-mvp-postgres-1`。
 - 存在 `scripts/backup-db.sh` 自动备份目录 `/opt/atoms-backups`；cron 文件 `/etc/cron.d/atoms-ops`。
 - 访问方式：部署与 e2e 脚本位于本机 `.workbuddy/tools/`（未入库；`.workbuddy/` 已在 `.gitignore`）。
@@ -892,7 +890,7 @@ type BuildEvent =
 
 ### 16.3 替换 / 增加模型服务商
 
-当前所有 OpenAI 兼容服务商都走「用户手填 Base URL + 域名白名单」，无需新增代码——只需把域名加入服务器 `.env` 的 `BYOK_ALLOWED_HOSTS` 并 `docker compose up -d api`。仅当需要非 OpenAI 协议（如 Anthropic 原生、Gemini 原生）时才需新增 `LLMProvider` 实现，在 `modelResolver.resolveActiveModel` 中按域名或协议选择，并在请求头 / 设置页增加对应字段。
+当前所有 OpenAI 兼容服务商都走「用户手填 Base URL」，且 v0.9 起不设域名白名单——新增服务商无需改配置、无需重启，直接在设置页填 Base URL + 模型 + Key 即可。仅当需要非 OpenAI 协议（如 Anthropic 原生、Gemini 原生）时才需新增 `LLMProvider` 实现，在 `modelResolver.resolveActiveModel` 中按域名或协议选择，并在请求头 / 设置页增加对应字段。
 
 ### 16.4 接入外部队列或水平扩容
 
@@ -913,7 +911,7 @@ type BuildEvent =
 ```
 浏览器                    API / RunService                  模型服务商             PostgreSQL
   │ POST /api/session/bootstrap │                                │                     │
-  │◀── vsid Cookie, byokAllowedHosts ──│                         │                     │
+  │◀── vsid Cookie, byokRequired ──│                         │                     │
   │ POST /api/projects {idea}  │── INSERT projects ─────────────────────────────────▶│
   │ POST /api/projects/:id/spec│ Headers: X-Byok-Base-Url/Model/Key                   │
   │                            │ precheckRun: 访问码→BYOK校验→DNS→限流→互斥              │

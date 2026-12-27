@@ -3,6 +3,7 @@
 > 参考 [atoms.dev](https://atoms.dev/) 的 AI 应用构建器 · MVP。
 > 当前进度：**T1–T18 已全部实现并部署到云服务器**（`http://<服务器IP>`，纯 HTTP 暂未启用 HTTPS）。
 > **v0.8 模型策略不变**：不设平台额度、平台不持有任何模型 Key；用户必须填写自己的大模型 API Key（OpenAI 兼容服务商），可在设置页配置**多份 Key / 模型**并在工作台随时切换；Key 只存浏览器本机，随单次请求经服务端内存转发，不落库、不写日志。
+> **v0.9（BYOK 调整）**：Base URL **不设域名白名单**（`BYOK_ALLOWED_HOSTS` 已移除），任意公网 https 的 OpenAI 兼容接口均可配置（如百炼专属地址 `https://llm-xxx.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`）；服务端保留 https / 禁 IP / DNS 解析禁内网 / 禁重定向的 SSRF 防护。
 > **v0.8 生成物升级（ADR-007）**：从三文件纯静态升级为**七文件全栈应用**（前台 + 独立后台 CMS + Node/Express `server.js` + Postgres `db/schema.sql`）；每个项目拉起**独立 Docker 容器 + 独立宿主端口（18100+）+ 独立 Postgres schema**，预览即真实运行，后台 CMS 有独立登录。
 > 方案文档见 `docs/atoms-mvp-plan.md`，沙箱架构见 `docs/adr-007-app-sandbox.md`，**完整技术文档见 `docs/technical-doc.md`**，部署运维见 `docs/deploy.md`。
 
