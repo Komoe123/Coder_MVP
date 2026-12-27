@@ -575,17 +575,35 @@ export class SandboxService {
 
   /**
    * 部署形态下 api 自身也是一个容器：把它接入沙箱网络，才可按容器名探活应用。
-   * 宿主机直跑（pnpm dev）时 hostname 不是容器 ID，连接失败忽略即可。
+   * 同时把数据库容器也接入该网络（带容器名别名）：沙箱网络默认是 internal（禁出网），
+   * 应用容器必须通过 Docker 内嵌 DNS 解析到 postgres 才能连库（不依赖公网）。
+   * 宿主机直跑（pnpm dev）时这些连接失败可忽略。
    */
-  async joinPlatformNetwork(): Promise<boolean> {
-    if (!this.deps.config.sandboxEnabled) return false;
+  async joinPlatformNetwork(): Promise<{ apiJoined: boolean; dbNickname: string | null }> {
+    if (!this.deps.config.sandboxEnabled) return { apiJoined: false, dbNickname: null };
+    let apiJoined = false;
+    let dbNickname: string | null = null;
     try {
       await this.engine.ensureNetwork(this.deps.config.sandboxNetwork, this.deps.config.sandboxNetworkInternal);
       await this.engine.connectContainerToNetwork(this.deps.config.sandboxNetwork, os.hostname());
-      return true;
+      apiJoined = true;
     } catch {
-      return false;
+      /* 宿主机直跑时忽略 */
     }
+    // 数据库容器：依次尝试常见命名（compose 服务名 / 容器名），以别名接入沙箱网络
+    for (const candidate of [this.deps.config.sandboxDbHost, 'postgres', 'atoms-mvp-postgres-1']) {
+      try {
+        const id = await this.engine.findContainerByNameFragment(candidate);
+        if (!id) continue;
+        // 别名用沙箱内要访问的主机名（默认 postgres），保证 DATABASE_URL 里的 host 能解析
+        await this.engine.connectContainerToNetwork(this.deps.config.sandboxNetwork, id, [this.deps.config.sandboxDbHost]);
+        dbNickname = this.deps.config.sandboxDbHost;
+        break;
+      } catch {
+        /* 换下一个候选 */
+      }
+    }
+    return { apiJoined, dbNickname };
   }
 }
 

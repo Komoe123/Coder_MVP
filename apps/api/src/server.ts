@@ -68,7 +68,8 @@ async function main(): Promise<void> {
         internal: config.sandboxNetworkInternal,
         image: config.sandboxImage,
         portBase: config.sandboxPortBase,
-        joinedNetwork: joined,
+        apiJoinedNetwork: joined.apiJoined,
+        dbAliasInNetwork: joined.dbNickname,
       },
       '沙箱已就绪',
     );

@@ -137,15 +137,40 @@ export class DockerEngine {
   }
 
   /** 把平台 api 容器接入沙箱网络（幂等），以便用容器名探活应用 */
-  async connectContainerToNetwork(network: string, containerIdOrName: string): Promise<void> {
+  async connectContainerToNetwork(
+    network: string,
+    containerIdOrName: string,
+    aliases: string[] = [],
+  ): Promise<void> {
     const res = await this.transport.request(
       'POST',
       `/networks/${encodeURIComponent(network)}/connect`,
-      { Container: containerIdOrName },
+      {
+        Container: containerIdOrName,
+        ...(aliases.length > 0 ? { EndpointConfig: { Aliases: aliases } } : {}),
+      },
     );
     // 409 = 已在该网络；404 = 网络尚未创建（无需报错，下次启动再试）
     if (res.status >= 400 && res.status !== 409 && res.status !== 404) {
       throw new DockerApiError(res.status, `接入沙箱网络失败：${res.body.slice(0, 200)}`);
+    }
+  }
+
+  /** 按名称片段查找容器（返回容器 ID；找不到返回 null） */
+  async findContainerByNameFragment(fragment: string): Promise<string | null> {
+    const res = await this.transport.request(
+      'GET',
+      `/containers/json?all=1&filters=${encodeURIComponent(JSON.stringify({ name: [fragment] }))}`,
+    );
+    if (res.status !== 200) return null;
+    try {
+      const list = JSON.parse(res.body) as Array<{ Id: string; Names?: string[] }>;
+      if (!Array.isArray(list) || list.length === 0) return null;
+      // 优先精确匹配 /fragment，其次取第一个
+      const exact = list.find((c) => (c.Names ?? []).some((n) => n === `/${fragment}`));
+      return (exact ?? list[0])?.Id ?? null;
+    } catch {
+      return null;
     }
   }
 
