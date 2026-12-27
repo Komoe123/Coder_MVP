@@ -1,0 +1,7 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# 允许 esbuild 执行安装脚本（tsx / vite / drizzle-kit 依赖其原生二进制）
+allowBuilds:
+  esbuild: true

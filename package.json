@@ -1,0 +1,21 @@
+{
+  "name": "atoms-mvp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Atoms 式 AI 应用构建器 · MVP（T1 工程骨架）",
+  "packageManager": "pnpm@12.31.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @atoms/shared build && pnpm -r --parallel dev",
+    "build": "pnpm --filter @atoms/shared build && pnpm --filter @atoms/api build && pnpm --filter @atoms/web build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "db:generate": "pnpm --filter @atoms/api db:generate",
+    "db:migrate": "pnpm --filter @atoms/api db:migrate"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2"
+  }
+}
