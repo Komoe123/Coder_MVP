@@ -404,6 +404,24 @@ export async function generateFiles(
 
 // ---------------- Iterate（迭代） ----------------
 
+/**
+ * 运行栈固定：产物只有七个文件，后端必为 Node.js + Express。
+ * 模型有时会顺着「改用 Python」这类指令把 changeSummary 写成「已改为 Python」，但实际代码没换栈。
+ * 这里做一道兜底：若说明声称换到了非 Node 栈，而 server.js 仍是 express 实现，就把说明改成如实表述。
+ */
+export function sanitizeRuntimeSummary(summary: string, files: Record<string, string>): string {
+  const server = files['server.js'] ?? '';
+  const stillNode = /require\(["']express["']\)|from\s+["']express["']/.test(server);
+  if (!stillNode) return summary;
+  const claimsOtherStack =
+    /(python|django|flask|fastapi|java|spring|golang|\bgo\b|rust|ruby|rails|php|laravel|node\s*改为|改为\s*python|换成\s*python)/i.test(
+      summary,
+    ) && /(改|换|迁移|重写|实现|采用|使用|用)/.test(summary);
+  const alreadyHonest = /(固定|无法更换|不能更换|无法更改)/.test(summary);
+  if (!claimsOtherStack || alreadyHonest) return summary;
+  return '平台运行栈固定为 Node.js + Express（前端原生 JS），无法更换；已用现有栈实现指令要求的功能，后端仍为 server.js';
+}
+
 export async function iterateFiles(
   provider: LLMProvider,
   ctx: { idea: string; spec: BuildSpec; plan: BuildPlan; files: Record<string, string>; instruction: string },
@@ -453,7 +471,7 @@ export async function iterateFiles(
     changed.push(path);
   }
   emit({ type: 'stage_done', stage: 'code', summary: `已更新 ${changed.length} 个文件` });
-  return { files, changeSummary, changed, usage };
+  return { files, changeSummary: sanitizeRuntimeSummary(changeSummary, files), changed, usage };
 }
 
 // ---------------- Validate + Repair（自动修复 ≤2 轮） ----------------

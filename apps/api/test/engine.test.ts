@@ -308,6 +308,42 @@ describe('OpenAI 兼容 Provider（SSE 解析）', () => {
     expect(prompts.repairPrompt('css', 'body{}', ['x']).maxTokens).toBeUndefined();
   });
 
+  it('迭代提示词声明运行栈固定：要求换 Python/框架时不得改栈、不得谎称已改', () => {
+    const spec = {
+      appName: 'x',
+      tagline: '',
+      views: [],
+      dataModel: [],
+      design: { style: 's', primaryColor: '#000', accentColor: '#111', tone: 't' },
+      outOfScope: [],
+    };
+    const plan = { files: [], routing: 'hash', stateShape: {}, storeKeys: [], domContract: [], interactions: [], apiRoutes: [] };
+    const iter = prompts.iteratePlanPrompt({ idea: IDEA, spec, files: {}, instruction: '后端用python实现吧' });
+    expect(iter.system).toContain('Node.js + Express');
+    expect(iter.system).toContain('Python');
+    expect(iter.system).toMatch(/无法更换|固定/);
+    const file = prompts.filePrompt('server', { idea: IDEA, spec, plan, existingFiles: { 'server.js': 'x' }, instruction: '后端用python实现吧' });
+    expect(file.messages[0]?.content).toContain('运行栈固定');
+    expect(file.messages[0]?.content).toContain('Node.js + Express');
+  });
+
+  it('变更说明兜底：谎称已改为 Python 但 server.js 仍是 express 时，改成如实表述', () => {
+    const nodeFiles = { 'server.js': "const express = require('express');\nconst app = express();" };
+    const claims = pipeline.sanitizeRuntimeSummary('后端实现语言由 Node.js/Express 改为 Python，接口契约不变', nodeFiles);
+    expect(claims).toContain('运行栈固定');
+    expect(claims).toContain('Node.js + Express');
+    expect(claims).not.toMatch(/改为 Python/);
+    // 已经如实说明的不重复改写
+    const honest = '平台运行栈固定为 Node.js + Express，无法更换；功能保持不变';
+    expect(pipeline.sanitizeRuntimeSummary(honest, nodeFiles)).toBe(honest);
+    // 普通说明（不涉及换栈）保持原样
+    const normal = '把主色改为墨绿，并新增本周活动区块';
+    expect(pipeline.sanitizeRuntimeSummary(normal, nodeFiles)).toBe(normal);
+    // 真的不是 express 实现时不动（例如内部测试/未来扩展）
+    const other = { 'server.js': 'from flask import Flask' };
+    expect(pipeline.sanitizeRuntimeSummary('后端改为 Python', other)).toBe('后端改为 Python');
+  });
+
   it('流式解析文本与 usage；401 映射为 PROVIDER_AUTH_FAILED', async () => {
     const server = createServer((req, res) => {
       if (req.headers.authorization !== 'Bearer test-key') {
