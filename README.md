@@ -1,13 +1,6 @@
 # coder（扣德儿）
 
 > AI 应用构建器（coder / 扣德儿）。
-> 当前进度：**T1–T18 已全部实现并部署到云服务器**（`http://<服务器IP>`，纯 HTTP 暂未启用 HTTPS）。
-> **v0.8 模型策略不变**：不设平台额度、平台不持有任何模型 Key；用户必须填写自己的大模型 API Key（OpenAI 兼容服务商），可在设置页配置**多份 Key / 模型**并在工作台随时切换；Key 只存浏览器本机，随单次请求经服务端内存转发，不落库、不写日志。
-> **v0.9.1（不设 token 上限）**：输入（想法 / 迭代指令）不设字数上限，输出不传 `max_tokens`（由模型/服务商决定最大输出）；服务端保留对 `finish_reason=length` 的识别与一次精简重试作为兜底。
-> **v0.9（BYOK 调整）**：Base URL **不设域名白名单**（`BYOK_ALLOWED_HOSTS` 已移除），任意公网 https 的 OpenAI 兼容接口均可配置（如百炼专属地址 `https://llm-xxx.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`）；服务端保留 https / 禁 IP / DNS 解析禁内网 / 禁重定向的 SSRF 防护。
-> **v0.8 生成物升级（ADR-007）**：从三文件纯静态升级为**七文件全栈应用**（前台 + 独立后台 CMS + Node/Express `server.js` + Postgres `db/schema.sql`）；每个项目拉起**独立 Docker 容器 + 独立宿主端口（18100+）+ 独立 Postgres schema**，预览即真实运行，后台 CMS 有独立登录。
-> **v0.9.2（取消 Git 推送）**：「提交到 Git」能力（内置 `git_mcp`、设置页 Git 集成、工作台提交按钮、`/api/settings/git/test`、`/api/projects/:id/git/push`、`git_pushes` 表）已整体下线；交付保留沙箱预览、发布 `/p/{slug}` 与导出 ZIP。旧 `.env` 里的 `GIT_*` 变量会被忽略。
->
 > 方案文档见 `docs/atoms-mvp-plan.md`，沙箱架构见 `docs/adr-007-app-sandbox.md`，**完整技术文档见 `docs/technical-doc.md`**，部署运维见 `docs/deploy.md`。
 
 ---
@@ -100,14 +93,6 @@ docker compose down          # 停止（保留数据卷）
 docker compose down -v       # 停止并删除数据卷（清空数据库）
 ```
 
-Windows 下没有 `openssl` 时可用 Node 生成随机串：
-
-```bash
-node -e "console.log(require('crypto').randomBytes(16).toString('hex'))"   # 密码
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"   # SESSION_SECRET
-```
-
----
 
 ## 本机混合开发（改代码即时生效，可选）
 
@@ -127,24 +112,6 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 
 ---
 
-## 验收清单（T1，12 项）
-
-| # | 检查项 | 命令 / 做法 | 通过标准 |
-|---|---|---|---|
-| 1 | 三个服务 healthy | `docker compose ps` | `caddy` / `api` / `postgres` 均 `running (healthy)` |
-| 2 | `/healthz` 正常 | `curl http://localhost:8080/healthz` | `200` 且 `"ok":true`、`"checks":{"db":"up"}` |
-| 3 | 首页可访问且联通后端 | 打开 `http://localhost:8080` | 页面显示「服务正常」 |
-| 4 | 迁移自动执行且幂等 | `docker compose logs api`；再 `docker compose restart api` | 首次日志有迁移输出；重启不报错 |
-| 5 | 暴露面最小 | `docker compose ps` | 只有 `caddy` 对外映射 8080；`api` 无宿主机端口；`postgres` 仅绑定 `127.0.0.1` |
-| 6 | 非 root 运行 | `docker compose exec api id` | uid 不是 0（node 用户） |
-| 7 | 重启数据不丢 | `docker compose down && docker compose up -d` | `/healthz` 仍正常，`pgdata` 卷存在 |
-| 8 | 优雅停止 | `docker compose stop api` | 日志出现「开始优雅关闭 / 已优雅关闭」，无未捕获异常 |
-| 9 | 配置 fail-fast | 删掉 `.env` 的 `SESSION_SECRET` 后 `docker compose up api` | 立即退出，打印「SESSION_SECRET 至少 32 个字符…」 |
-| 10 | 本机热更可用 | 按上节 `pnpm dev` | 改前端即时生效；改 api 自动重启 |
-| 11 | 一键冒烟通过 | `bash scripts/smoke-t1.sh` | 退出码 0，全部 PASS |
-| 12 | 无密钥入库 | `git ls-files | grep -E '^\.env$'`；`git grep -n 'please-change-me'` | 仓库里没有 `.env`，也没有任何真实密码 / Key |
-
----
 
 ## 常用命令
 
@@ -177,15 +144,6 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 
 ---
 
-## 常见问题
-
-- **8080 被占用**：改 `.env` 的 `HTTP_PORT`（如 `8090`），`APP_BASE_URL` 一并改，然后 `docker compose up -d`。
-- **首次 `docker compose up --build` 很慢**：要拉 Node / Postgres / Caddy 镜像并安装依赖 `[估算，数分钟]`，之后有缓存会快很多。
-- **首页显示「服务不可用」**：先 `docker compose ps` 看 `api` 是否 healthy，再看 `docker compose logs api`。
-- **首页显示「数据库未连接」**：说明 API 起来了但连不上库，检查 `postgres` 是否 healthy、`.env` 的密码与 `DATABASE_URL` 是否一致。
-- **改表结构后忘了生成迁移**：`pnpm db:generate` → 重启 `api` 容器（entrypoint 会自动跑迁移）。
-- **本机没有 Docker**：只能跑 `pnpm dev` 验证前端与 API 的降级路径；完整验收需要 Docker。
-
 ## 已实现接口
 
 | 方法与路径 | 说明 |
@@ -207,6 +165,3 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 
 ## 范围边界
 
-- 已完成：T1 工程骨架与部署、T2 访客会话 + 表 + 项目 CRUD、T3 流水线引擎、T4 服务端调度 + SSE 续看、T5 校验修复、T6 工作台 + 预览、T7 版本迭代与回滚、T8 发布与导出、T9 限流 / 访问码、T10 BYOK（**v0.7 起为唯一模型通路、必填、可多份切换**）、T11 部署上线；**T13 全栈七文件引擎、T14 每应用 Docker 沙箱编排、T15 前端沙箱预览、T16 数据层与真启动校验回修、T17 发布指向运行中沙箱、T18 上线验证与文档（ADR-007）**。
-- 不做：HTTPS（上线前由 Caddy 启用）、**平台级**登录账号（生成物自带独立后台登录）、每应用独立数据库实例（当前为同实例多 schema）、CI/CD、K8s、Redis、多环境、平台额度与计费、**Git 推送 / 仓库同步（v0.9.2 起下线）**。
-- 未实测：真实大模型生成的全栈七文件通过真启动校验（离线单测用 `MockProvider` 覆盖；线上已用 MockProvider + 真实 Docker 跑通「生成 → 沙箱 → 后台登录写数据 → 前台读到 → 发布 302」全链路）。
