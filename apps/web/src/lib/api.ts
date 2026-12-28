@@ -6,7 +6,6 @@ import type {
   Project,
   ProjectListResponse,
   ProjectVersionDto,
-  PublishResponse,
   SandboxInfo,
   SessionBootstrapResponse,
   SpecRunResponse,
@@ -174,16 +173,6 @@ export function rollbackProject(projectId: string, versionNo: number): Promise<P
     method: 'POST',
     body: JSON.stringify({ versionNo }),
   });
-}
-
-// ---------------- 发布 ----------------
-
-export function publishProject(projectId: string): Promise<PublishResponse> {
-  return request<PublishResponse>(`/api/projects/${encodeURIComponent(projectId)}/publish`, { method: 'POST' });
-}
-
-export function unpublishProject(projectId: string): Promise<void> {
-  return request<void>(`/api/projects/${encodeURIComponent(projectId)}/publish`, { method: 'DELETE' });
 }
 
 // ---------------- 应用运行时沙箱（T15：独立容器 + 独立端口预览） ----------------

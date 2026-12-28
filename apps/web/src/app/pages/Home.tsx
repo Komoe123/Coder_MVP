@@ -40,10 +40,10 @@ export default function Home() {
         <h1 className="text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
           用一句话，
           <br />
-          做出可发布的 Web 应用
+          做出可运行的全栈 Web 应用
         </h1>
         <p className="max-w-xl text-sm leading-relaxed text-slate-600">
-          描述你的想法，AI 小团队先出方案、再写代码，实时预览、对话迭代、一键发布。
+          描述你的想法，AI 小团队先出方案、再写代码，沙箱实时预览、对话迭代、导出 ZIP。
         </p>
 
         {byokCount === 0 ? (
@@ -112,7 +112,7 @@ export default function Home() {
         {[
           { title: 'AI 小团队', desc: '产品规划 → 架构计划 → 分文件编码 → 自动校验修复，过程可见、可中止。' },
           { title: '实时预览', desc: '沙箱 iframe 无同源运行生成物，改一版看一版，不污染当前版本。' },
-          { title: '一键发布', desc: '生成即发布到独立链接，也可导出可本地运行的三文件源码。' },
+          { title: '导出源码', desc: '一键导出可本地运行的七文件全栈源码（含后台 CMS 与数据库脚本）。' },
         ].map((item) => (
           <div key={item.title} className="rounded-xl border border-slate-200 bg-white p-5">
             <h3 className="text-sm font-medium text-slate-900">{item.title}</h3>

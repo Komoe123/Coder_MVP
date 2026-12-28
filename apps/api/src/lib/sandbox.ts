@@ -185,7 +185,7 @@ export class SandboxService {
         adminPassword = openSecret(row.adminPasswordEnc, this.deps.config.sessionSecret);
         sessionSecret = openSecret(row.sessionSecretEnc, this.deps.config.sessionSecret);
       } catch {
-        // SESSION_SECRET 变更 / 密文损坏：重新生成口令与会话密钥（已发布内容需重新登录后台）
+        // SESSION_SECRET 变更 / 密文损坏：重新生成口令与会话密钥（已有生成物需重新登录后台）
         adminPassword = generateAdminPassword();
         sessionSecret = generateSessionSecret();
         await this.deps.db.orm

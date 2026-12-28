@@ -1,13 +1,15 @@
 # coder（扣德儿）
 
 > AI 应用构建器（coder / 扣德儿）。
+> **v0.9.3（取消发布）**：发布功能（`/api/projects/:id/publish`、`/p/{slug}`、`published_sites` 表、工作台「发布 / 取消发布 / 查看发布页」按钮与 `Published.tsx` 页面）已整体下线；交付仅保留工作台沙箱独立端口预览、后台 CMS 登录、对话迭代 / 版本回滚与导出 ZIP。
+>
 > 文档导航：**架构与技术总览见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**（推荐先读） · 完整技术细节见 [`docs/technical-doc.md`](docs/technical-doc.md) · 部署运维见 [`docs/deploy.md`](docs/deploy.md) · 沙箱架构决策见 [`docs/adr-007-app-sandbox.md`](docs/adr-007-app-sandbox.md) · 产品方案与演进见 [`docs/atoms-mvp-plan.md`](docs/atoms-mvp-plan.md)。
 
 ---
 
 ## 这是什么
 
-一个「说一句话就生成可发布 Web 应用（含前后端 + 后台 CMS）」的平台骨架：
+一个「说一句话就生成可运行全栈 Web 应用（含前后端 + 后台 CMS）」的平台骨架：
 
 - 前端：`apps/web` —— React 19 + Vite + TypeScript + Tailwind CSS
 - 后端：`apps/api` —— Fastify + TypeScript + Drizzle ORM + PostgreSQL 16
@@ -15,7 +17,7 @@
 - 共享契约：`packages/shared` —— 错误码、`APP_FILES`、API 路径、DTO、事件类型
 - 生成物运行时：`apps/app-runtime` —— `atoms-app-runtime:latest`（node:20-alpine + express@4 + pg@8 全局包）
 
-功能闭环：**想法 → 方案卡确认（Emma）→ 架构计划（Bob）→ 七文件流式编码（Alex）→ 静态校验修复 → 真实启动沙箱探活（失败带日志回修）→ 独立端口沙箱预览 / 后台 CMS 登录 / 对话迭代 / 版本回滚 → 发布 `/p/{slug}`（302 到沙箱独立端口） / 导出 ZIP**。模型调用一律使用用户自带 API Key（BYOK，必填，可配置多份并切换）。
+功能闭环：**想法 → 方案卡确认（Emma）→ 架构计划（Bob）→ 七文件流式编码（Alex）→ 静态校验修复 → 真实启动沙箱探活（失败带日志回修）→ 独立端口沙箱预览 / 后台 CMS 登录 / 对话迭代 / 版本回滚 → 导出 ZIP**（v0.9.3 起发布功能已下线）。模型调用一律使用用户自带 API Key（BYOK，必填，可配置多份并切换）。
 
 ## 目录结构
 
@@ -25,7 +27,7 @@
 │  ├─ web/                 # React SPA（5 个页面）
 │  │  ├─ Dockerfile        # 多阶段：构建 web → caddy 镜像
 │  │  └─ src/
-│  │     ├─ app/pages/     # Home / Projects / Workspace / Settings / Published
+│  │     ├─ app/pages/     # Home / Projects / Workspace / Settings
 │  │     └─ lib/           # api.ts / settings.ts / preview.ts
 │  ├─ app-runtime/         # 生成物运行时镜像（atoms-app-runtime:latest）
 │  │  └─ Dockerfile        # node:20-alpine + express@4 + pg@8，USER 1000:1000
@@ -38,7 +40,7 @@
 │     │  ├─ app.ts         # buildApp 工厂、错误处理、日志脱敏配置
 │     │  ├─ server.ts      # 入口：配置校验 → 建 DB → 恢复 → 沙箱自检 → 监听
 │     │  ├─ lib/           # config / sandbox / dockerClient / secretBox / modelResolver …
-│     │  ├─ routes/        # health / session / projects / runs / versions / publish / settings / sandbox
+│     │  ├─ routes/        # health / session / projects / runs / versions / settings / sandbox
 │     │  ├─ engine/        # spec/plan/七文件/iterate/validators（含 MockProvider）
 │     │  ├─ jobs/runService.ts  # 调度、状态机、SSE 广播、沙箱启动回修
 │     │  └─ db/            # client.ts / schema.ts / migrate.ts
@@ -119,7 +121,7 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 |---|---|
 | `pnpm build` | 依次构建 shared → api → web |
 | `pnpm typecheck` | 全仓 TypeScript 类型检查 |
-| `pnpm test` | 运行全部单测（api：配置、Base URL/SSRF、引擎/发布、探活与错误处理、会话与项目、沙箱编排） |
+| `pnpm test` | 运行全部单测（api：配置、Base URL/SSRF、引擎、探活与错误处理、会话与项目、沙箱编排） |
 | `pnpm dev` | 本机并行启动 api(:3000) + web(:5173)（热更新） |
 | `pnpm db:generate` | 改了 `apps/api/src/db/schema.ts` 后生成迁移 SQL 到 `apps/api/drizzle/` |
 | `pnpm db:migrate` | 对 `.env` 里的 `DATABASE_URL` 执行迁移（容器内由 entrypoint 自动执行） |
@@ -158,7 +160,6 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 | `GET /api/projects/:id/runs/latest` | 项目最新 run |
 | `POST /api/projects/:id/iterate` | 对话迭代（同样必带 `X-Byok-*` 头） |
 | `GET /api/projects/:id/versions` · `versions/current` · `POST /api/projects/:id/rollback` | 版本列表 / 当前版本 / 回滚 |
-| `POST/DELETE /api/projects/:id/publish`、`GET /p/:slug` | 发布（立即起沙箱）/ 取消发布（回收容器）/ 公开入口：沙箱在跑则 302 到独立端口，否则休眠说明页 |
 | `GET /api/projects/:id/sandbox` | 沙箱状态与预览地址（含仅本人可见的后台管理员口令） |
 | `POST /api/projects/:id/sandbox/start` · `stop` | 启动/重建沙箱（按当前版本）· 停止（保留数据） |
 | `POST /api/settings/byok/test` | BYOK 测试连接（`X-Byok-Base-Url / X-Byok-Model / X-Byok-Key` 头，不落库；仅做 https / IP / SSRF 与 DNS 解析校验，不限域名） |

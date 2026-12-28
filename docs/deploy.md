@@ -9,9 +9,9 @@
 
 | 服务 | 镜像 / 构建 | 对外端口 | 说明 |
 |---|---|---|---|
-| `caddy` | `apps/web/Dockerfile`（构建 SPA → caddy 镜像） | `80`（`HTTP_PORT` 可改） | 平台入口：静态站点 + `/healthz` + `/api/*` + `/p/*`；启用 HTTPS 后加 `443` |
-| `api` | `apps/api/Dockerfile`（Node 22 非 root） | 不映射 | Fastify API：访客 Cookie、项目/版本/发布、生成调度 + SSE、BYOK 透传、沙箱编排（挂 `docker.sock`）；v0.9.2 起已移除 Git 推送 |
-| `postgres` | `postgres:16-alpine` | `127.0.0.1:5432` | 数据存储（8 张业务表 + 每应用 schema `app_*`；v0.9.2 已删除 `git_pushes`）；仅本机回环，供排障/备份用 |
+| `caddy` | `apps/web/Dockerfile`（构建 SPA → caddy 镜像） | `80`（`HTTP_PORT` 可改） | 平台入口：静态站点 + `/healthz` + `/api/*`；启用 HTTPS 后加 `443` |
+| `api` | `apps/api/Dockerfile`（Node 22 非 root） | 不映射 | Fastify API：访客 Cookie、项目/版本、生成调度 + SSE、BYOK 透传、沙箱编排（挂 `docker.sock`）；v0.9.2 起已移除 Git 推送，v0.9.3 起已移除发布 |
+| `postgres` | `postgres:16-alpine` | `127.0.0.1:5432` | 数据存储（7 张业务表 + 每应用 schema `app_*`；v0.9.2 删 `git_pushes`，v0.9.3 删 `published_sites`）；仅本机回环，供排障/备份用 |
 | `atoms-app-runtime`（按需） | `apps/app-runtime/Dockerfile` 构建 `atoms-app-runtime:latest` | 由 api 编排，**每应用一个容器**，映射宿主端口 `18100+` | 生成物全栈运行时：node:20-alpine + express@4 + pg@8，USER 1000:1000 |
 
 - 代码目录：`/opt/atoms-mvp`；环境变量：`/opt/atoms-mvp/.env`（600，不入库）。
@@ -168,7 +168,6 @@ docker tag atoms-mvp-api:latest atoms-mvp-api:prev && docker tag atoms-mvp-caddy
 | 点生成提示「Base URL 不能直接使用 IP 地址 / 必须以 https:// 开头 / 指向内网地址」 | 属于 SSRF 防护：只能填写公网 https 域名，不能填 IP、http、带账号密码或指向内网 / 云元数据的地址 |
 | 生成失败 `PROVIDER_*` | 到设置页「测试连接」；按错误码处理：401 Key 无效、429 限流、402 余额不足、404 多为 Base URL 路径不对（通常需要以 `/v1` 结尾）、网络不可达 |
 | 生成后停在「等待确认方案」但刷新后无法确认 | 服务重启会丢失内存中的 Key（BYOK 不留存服务端），重新生成方案即可 |
-| 发布页打不开 / 空白 | `curl -i http://<IP>/p/<slug>` 看状态：302 到 `http://<IP>:<port>/`（应用在跑，跟随后应 200）；200 休眠页（容器空闲回收，去工作台启动沙箱）；404（未发布或 slug 不存在）。旧快照模式带 `CSP sandbox`，属正常 |
 | 工作台预览区显示「应用启动失败」 | 看面板上的 `lastError` 与生成日志里的 `sandbox:error`（带容器日志尾部）；常见：生成物 `server.js` 语法/运行时错误、`db/schema.sql` 用了保留字（如列名 `desc`→改 `description`）、`/api/health` 未实现。直接看容器日志：`docker logs <容器名> --tail 50` |
 | 预览 iframe 空白 / 公网打不开 `18100+` | ① 安全组是否放行 `18100–20000`（`curl -m 5 http://<IP>:<port>/api/health` 应从外网 200）；② `docker ps --filter name=atoms-app` 看端口映射；③ 服务器本机 `curl http://127.0.0.1:<port>/api/health` 确认应用活着；④ `docker compose logs api \| grep 沙箱` 看是否 `joinedNetwork:true` |
 | 应用内数据读写 500 / 表不存在 | 应用容器连不上库或 `search_path` 失效：确认 `atoms-apps` 网络中有 `postgres`（别名 `postgres`）；确认 `SANDBOX_NETWORK_INTERNAL=false`（internal 网络不支持端口发布）；`DATABASE_URL` 的 `options` 空格必须编码为 `%20`（代码已处理） |
@@ -185,4 +184,4 @@ docker tag atoms-mvp-api:latest atoms-mvp-api:prev && docker tag atoms-mvp-caddy
 - 当前单机（示例规格：2 vCPU / 4G 级内存）线程内调度：`MAX_CONCURRENT_RUNS=3`，适合客户试用（DAU ≤ 百级 `[估算]`，取决于用户自带 Key 的模型速度）。
 - **沙箱资源**：每应用容器默认 `256MB / 0.5 CPU / 128 pids`；`SANDBOX_MAX_APPS=8` 时上限约 `8 × 256MB = 2GB` 额外内存（`[估算]`，不含内核页缓存），4G 级内存机器建议把 `SANDBOX_MAX_APPS` 控制在 `4–6` 或按需扩容。空闲超过 `SANDBOX_IDLE_MINUTES`（默认 10）的容器会被自动停止释放资源。
 - **先加资源**：内存升到 8G+、或 `MAX_CONCURRENT_RUNS` 调到 4–5（注意模型调用是 IO 等待，CPU 不是主要瓶颈，内存与连接数才是）。
-- **需要扩容的信号**：并发槽长期打满、API 内存持续 > 80%、沙箱容器数常触及 `SANDBOX_MAX_APPS`、需要零停机发版 → 把 `api` 拆成多副本 + 把进程内队列换成外部队列（如 Redis/BullMQ），并把发布页/生成事件通过共享存储同步（M2，见方案 ADR-005）；沙箱侧可迁移到独立节点或 microVM 沙箱平台。
+- **需要扩容的信号**：并发槽长期打满、API 内存持续 > 80%、沙箱容器数常触及 `SANDBOX_MAX_APPS`、需要零停机发版 → 把 `api` 拆成多副本 + 把进程内队列换成外部队列（如 Redis/BullMQ），并把生成事件通过共享存储同步（M2，见方案 ADR-005）；沙箱侧可迁移到独立节点或 microVM 沙箱平台。

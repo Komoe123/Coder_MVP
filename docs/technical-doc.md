@@ -1,6 +1,6 @@
 # coder（扣德儿）· 完整技术文档
 
-> 版本：v0.9.2（在 v0.9.1 基础上取消 Git 推送能力：移除内置 `git_mcp`、Git 路由/测试接口、`git_pushes` 表与前端 Git 集成；v0.9.1 含 ADR-007 全栈与沙箱落地；v0.9 移除 BYOK Base URL 域名白名单，任意公网 https 接口可配置；v0.9.1 输入/输出均不设 token 与字数上限） · 应用版本号 `0.1.0`
+> 版本：v0.9.3（在 v0.9.2 基础上取消发布功能：移除 `/api/projects/:id/publish`、`/p/:slug`、`published_sites` 表与工作台发布 UI；v0.9.2 取消 Git 推送：移除内置 `git_mcp`、Git 路由/测试接口、`git_pushes` 表与前端 Git 集成；v0.9.1 含 ADR-007 全栈与沙箱落地；v0.9 移除 BYOK Base URL 域名白名单，任意公网 https 接口可配置；v0.9.1 输入/输出均不设 token 与字数上限） · 应用版本号 `0.1.0`
 > 适用对象：接手维护 / 二次开发的工程师、部署与运维负责人
 > 相关文档：`docs/adr-007-app-sandbox.md`（全栈沙箱架构决策）、`docs/atoms-mvp-plan.md`（产品与方案演进，含 ADR）、`docs/deploy.md`（部署运维手册）、`README.md`（快速开始）
 
@@ -10,7 +10,7 @@
 
 ### 1.1 一句话定位
 
-参考 [atoms.dev](https://atoms.dev/) 的「AI 应用构建器」最小可用版本（M0 MVP）：用户用一句话描述想法，平台内的 AI 团队依次产出**产品方案 → 架构计划 → 七文件全栈应用（前台 `public/*` + 独立后台 `public/admin.*` + Node/Express `server.js` + Postgres `db/schema.sql`）→ 静态校验 + 真实启动探活（失败带日志回修）**，最终交付一个**真正运行在独立 Docker 容器 + 独立端口 + 独立数据库 schema** 的全栈 Web 应用，支持**独立端口真实预览、后台 CMS 独立登录、对话迭代、版本回滚、一键发布、导出 ZIP**（v0.9.2 起不再提供 Git 推送）。
+参考 [atoms.dev](https://atoms.dev/) 的「AI 应用构建器」最小可用版本（M0 MVP）：用户用一句话描述想法，平台内的 AI 团队依次产出**产品方案 → 架构计划 → 七文件全栈应用（前台 `public/*` + 独立后台 `public/admin.*` + Node/Express `server.js` + Postgres `db/schema.sql`）→ 静态校验 + 真实启动探活（失败带日志回修）**，最终交付一个**真正运行在独立 Docker 容器 + 独立端口 + 独立数据库 schema** 的全栈 Web 应用，支持**独立端口真实预览、后台 CMS 独立登录、对话迭代、版本回滚、导出 ZIP**（v0.9.2 起不再提供 Git 推送；v0.9.3 起不再提供发布）。
 
 ### 1.2 关键产品约束（已固化在代码中）
 
@@ -23,7 +23,7 @@
 | **生成物为全栈多文件应用** | 固定七文件：`public/index.html`、`public/styles.css`、`public/app.js`、`public/admin.html`、`public/admin.js`、`server.js`、`db/schema.sql`（导出 ZIP 时附 README）；每应用独立容器 + 独立端口 + 独立 Postgres schema |
 | **每应用独立运行时沙箱** | 平台经 `/var/run/docker.sock` 为每个项目拉起 `atoms-app-runtime:latest` 容器（非 root 1000:1000、只读根、限 256MB/0.5CPU/128 pids、CapDrop ALL），独立宿主端口 `18100+`，独立 schema `app_<16位hex>` |
 | **后台 CMS 独立登录** | 平台为每应用随机生成管理员口令 `ADMIN_PASSWORD` 与会话密钥 `SESSION_SECRET` 注入容器环境变量（AES-256-GCM 封装存 `app_sandboxes`，不写源码/不进 prompt），生成物 `/api/auth/login` 校验后下发 HttpOnly cookie `atoms_admin` |
-| **密钥不落地** | BYOK Key 仅存浏览器，随单次请求经请求头进服务端内存，不写库、不写文件、不进日志、不进 prompt / 导出包 / 发布快照（v0.9.2 起无 Git Token） |
+| **密钥不落地** | BYOK Key 仅存浏览器，随单次请求经请求头进服务端内存，不写库、不写文件、不进日志、不进 prompt / 导出包（v0.9.2 起无 Git Token，v0.9.3 起无发布快照） |
 | **当前仅 HTTP** | 上线时用纯 HTTP（`http://<服务器IP>`）验证功能；拿到域名后按 `docs/deploy.md` §7 启用 Caddy 自动 HTTPS |
 
 ### 1.3 功能清单
@@ -31,7 +31,7 @@
 - **生成主链路**：想法输入（首页）→ 创建项目 → 生成方案卡（停在 `awaiting_confirm` 等待用户确认）→ 架构计划 → 七文件流式编码 → 静态校验与最多 2 轮自动修复 → **真实启动沙箱探活（失败带容器日志回修 ≤2 轮）** → 版本落库。
 - **工作台**：左侧 AI 团队阶段流（方案 / 架构 / 编码 / 审查 / 迭代）实时 token 增量；右侧「预览 / 代码 / 历史」三页签；预览为指向沙箱独立端口的 `iframe src`；桌面/手机两种预览视口；显示后台入口 `/admin` 与管理员口令（可显示/复制）。
 - **迭代与版本**：自然语言迭代生成新版本快照；历史列表可回滚（回滚本身生成一个新版本号，不删除旧版本）；每次成功生成/迭代后自动重建沙箱到最新版本。
-- **发布与导出**：发布后 `/p/{slug}` 记录发布版本并**指向运行中的沙箱**（沙箱在跑则 302 到独立端口；已空闲回收则返回休眠说明页）；取消发布回收容器；前端 JSZip 导出七文件 + 全栈 README。
+- **导出**：前端 JSZip 导出七文件全栈源码 + 可本地运行的 README；预览即沙箱独立端口真实运行（含后台 CMS 登录）。v0.9.3 起发布功能（`/p/{slug}`）已整体下线。
 - **运维**：`/healthz` 探活、每日备份、恢复演练脚本、cron 定时任务、健康检查脚本、沙箱空闲回收（`SANDBOX_IDLE_MINUTES`）与引擎自检。
 - **准入与限流**：可选试用访问码 `TRIAL_ACCESS_CODE`；每 IP 每小时生成次数限制；同访客并发 1、全局并发 3。
 
@@ -51,8 +51,7 @@ HTTPS（待域名）、**平台级**登录账号（生成物自带独立后台�
  ┌──────────────┐    │  :8080（本地）/ :80（线上）                    │
  │ React 19 SPA │───▶│  ├─ /healthz  → reverse_proxy api:3000        │
  │  （静态文件）  │    │  ├─ /api/*    → reverse_proxy（flush_interval -1，SSE 不缓冲）
- │              │    │  ├─ /p/*      → reverse_proxy api:3000        │
- │ localStorage │    │  └─ 其它       → /srv/web 静态资源 + SPA fallback│
+  │ localStorage │    │  └─ 其它       → /srv/web 静态资源 + SPA fallback│
  └──────────────┘    └──────────────┬────────────────────────────────┘
         │ SSE / fetch               │ 内部网络（api 不映射宿主机端口）
         ▼                           ▼
@@ -61,7 +60,7 @@ HTTPS（待域名）、**平台级**登录账号（生成物自带独立后台�
  │  server.ts  → 加载 .env → zod 校验配置 → 建 PG 连接池            │
  │             → RunService.recover() → enginePing / joinPlatform  │
  │             → buildApp() → listen :3000；定时 idleCleanup       │
- │  ├─ 路由层 routes/*        （会话 / 项目 / 运行 / 版本 / 发布 /     │
+ │  ├─ 路由层 routes/*        （会话 / 项目 / 运行 / 版本 /           │
  │  │                          设置 / 健康 / 沙箱）                   │
  │  ├─ 领域层 jobs/runService  （调度队列、状态机、事件日志、SSE 广播） │
  │  ├─ 引擎层 engine/*        （spec/plan/七文件编码/iterate/repair）  │
@@ -74,7 +73,7 @@ HTTPS（待域名）、**平台级**登录账号（生成物自带独立后台�
  ┌────────────────┐  ┌──────────────────────────────────────────────┐
  │ postgres:16    │  │ 每应用沙箱容器 atoms-app-<id前16位>            │
  │ 卷 pgdata       │  │ 镜像 atoms-app-runtime:latest（node:20-alpine │
- │ 8 张业务表      │  │   + express@4 + pg@8，USER 1000:1000）        │
+ │ 7 张业务表      │  │   + express@4 + pg@8，USER 1000:1000）        │
  │ + 每应用 schema │◀─┤ 只读根 / 只读 /app 挂载 / 独立宿主端口 18100+   │
  │ app_<16hex>    │  │ 网络 atoms-apps（普通 bridge，见 ADR-007 §8）   │
  └────────────────┘  │  env: PORT/DATABASE_URL/ADMIN_PASSWORD/…    │
@@ -110,7 +109,7 @@ HTTPS（待域名）、**平台级**登录账号（生成物自带独立后台�
 │  │  ├─ Dockerfile                     # 多阶段：build → runtime（USER node）
 │  │  ├─ docker-entrypoint.sh           # 先 node dist/db/migrate.js，再 exec node dist/server.js
 │  │  ├─ drizzle.config.ts
-│  │  ├─ drizzle/                       # 7 条迁移 SQL + meta/_journal.json（0006 删除 git_pushes）
+│  │  ├─ drizzle/                       # 8 条迁移 SQL + meta/_journal.json（0006 删 git_pushes，0007 删 published_sites）
 │  │  ├─ src/
 │  │  │  ├─ server.ts                   # 进程入口：配置、DB、恢复、沙箱自检、监听、优雅关闭
 │  │  │  ├─ app.ts                      # buildApp 工厂、日志脱敏、访客钩子、错误处理、路由注册
@@ -122,14 +121,13 @@ HTTPS（待域名）、**平台级**登录账号（生成物自带独立后台�
 │  │  │  │  ├─ access.ts                # 试用访问码 HMAC 令牌与恒定时间比较
 │  │  │  │  ├─ rateLimit.ts             # 滑动窗口限流器（进程内）
 │  │  │  │  ├─ modelResolver.ts         # BYOK 头解析、Base URL 校验、SSRF/DNS 检查
-│  │  │  │  ├─ publishHtml.ts           # 发布页 HTML 拼装 + CSP 常量（兼容旧快照）
 │  │  │  │  ├─ secretBox.ts             # AES-256-GCM 封装/解封每应用密钥；生成管理员口令
 │  │  │  │  ├─ dockerClient.ts          # Docker Engine API over unix socket（create/start/stop/
 │  │  │  │  │                           #   remove/inspect/logs/ping/network/connect）
 │  │  │  │  └─ sandbox.ts               # SandboxService：端口分配、schema 建表、容器编排、探活、
 │  │  │  │                              #   空闲回收、joinPlatformNetwork
 │  │  │  ├─ routes/                     # health / session / projects / runs / versions /
-│  │  │  │                              # publish / settings / sandbox
+│  │  │  │                              # settings / sandbox
 │  │  │  ├─ jobs/runService.ts          # 生成运行服务：调度、状态机、事件、广播、恢复、启动沙箱回修
 │  │  │  ├─ engine/
 │  │  │  │  ├─ types.ts                 # LLMProvider / LLMRequest / EngineError / EngineStage
@@ -150,7 +148,7 @@ HTTPS（待域名）、**平台级**登录账号（生成物自带独立后台�
 │     ├─ vite.config.ts                 # 开发代理 /api、/healthz → localhost:3000
 │     └─ src/
 │        ├─ main.tsx / App.tsx / index.css
-│        ├─ app/pages/                  # Home / Projects / Workspace / Settings / Published
+│        ├─ app/pages/                  # Home / Projects / Workspace / Settings
 │        └─ lib/
 │           ├─ api.ts                   # 全部接口的 fetch 封装 + 错误模型 + 访问码重试 + 沙箱接口
 │           ├─ settings.ts              # atoms.byok.v3 多模型配置、请求头构造（并清理旧 atoms.git.v1）
@@ -176,7 +174,7 @@ routes ──▶ jobs/runService ──▶ engine/pipeline ──▶ engine/open
   │              ├──▶ lib/sandbox ──▶ lib/dockerClient（Docker Engine API）
   │              │        └──▶ lib/secretBox（AES-256-GCM）
   │              └──▶ db/schema       └──▶ engine/validators
-  ├──▶ lib/{config, errors, session, access, rateLimit, modelResolver, publishHtml, secretBox}
+  ├──▶ lib/{config, errors, session, access, rateLimit, modelResolver, secretBox}
   └──▶ repos/*（projects / visitors）
 apps/web ──▶ packages/shared（类型与常量）──▶ apps/api（同一份契约）
 ```
@@ -207,8 +205,7 @@ apps/web ──▶ packages/shared（类型与常量）──▶ apps/api（同�
 
 - 全局 `admin off`、`auto_https off`；站点 `:8080`。
 - `encode zstd gzip`；统一响应头 `X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`，移除 `Server`。
-- `handle /healthz` → `reverse_proxy api:3000`；`handle /api/*` → `reverse_proxy api:3000 { flush_interval -1 }`（SSE 逐条下发，不缓冲）；`handle /p/*` → `reverse_proxy api:3000`；其余 `root * /srv/web` + `try_files {path} /index.html` + `file_server`。
-- 注意 Caddy 的 `handle` 互斥匹配：`/p/*` 在 SPA fallback 之前，因此发布页在生产由 API 直接返回，不会落到 React 路由（`Published.tsx` 仅为路由占位，保证直接访问 SPA 路由时不 404）。
+- `handle /healthz` → `reverse_proxy api:3000`；`handle /api/*` → `reverse_proxy api:3000 { flush_interval -1 }`（SSE 逐条下发，不缓冲）；其余 `root * /srv/web` + `try_files {path} /index.html` + `file_server`。
 
 ### 3.3 本机开发
 
@@ -234,19 +231,18 @@ apps/web ──▶ packages/shared（类型与常量）──▶ apps/api（同�
 
 ## 4. 数据模型
 
-### 4.1 表清单（8 张业务表 + 每应用 schema）
+### 4.1 表清单（7 张业务表 + 每应用 schema）
 
 T1 的占位表 `t1_bootstrap` 已由迁移 `0002` 删除。业务表均为 `uuid` 主键（`gen_random_uuid()`），时间统一 `timestamptz`（UTC），按 `visitor_id` 归属。除平台表外，每个生成应用在**同一个数据库实例**内拥有独立 schema `app_<项目id去连字符前16位>`，其内表结构由该应用 `db/schema.sql` 声明（如 `items`）。
 
 | 表 | 用途 | 关键列 | 索引 / 约束 |
 |---|---|---|---|
 | `visitors` | 匿名访客会话 | `id`, `token_hash`(unique), `created_at`, `last_seen_at` | `token_hash` 唯一；**不存明文令牌** |
-| `projects` | 项目 | `visitor_id`→visitors(cascade), `title`, `idea`, `status`(draft/building/ready/failed), `current_version`, `slug`(unique), `published_version`, `published_at`, `created_at`, `updated_at` | `projects_visitor_updated_idx(visitor_id, updated_at)` |
+| `projects` | 项目 | `visitor_id`→visitors(cascade), `title`, `idea`, `status`(draft/building/ready/failed), `current_version`, `created_at`, `updated_at` | `projects_visitor_updated_idx(visitor_id, updated_at)` |
 | `project_versions` | 版本快照（不可变） | `project_id`→projects(cascade), `version_no`, `files`(jsonb: 路径→内容), `spec`(jsonb), `plan`(jsonb), `change_summary`, `created_by`(initial/iterate/rollback), `token_usage`(jsonb), `created_at` | 唯一索引 `(project_id, version_no)` |
 | `project_messages` | 预留的对话消息表 | `project_id`, `role`(user/assistant), `stage`, `content`, `meta` | `(project_id, created_at)`；**当前代码未写入/读取**（对话流由运行事件与版本表达，保留用于后续 M1） |
 | `generation_runs` | 一次生成/迭代运行 | `project_id`, `visitor_id`, `kind`(initial/iterate), `status`(queued/running/awaiting_confirm/succeeded/failed/cancelled), `key_source`(默认 `byok`), `provider`(模型接口主机，非 Key), `model`, `prompt_tokens`, `completion_tokens`, `duration_ms`, `error_code`, `spec`, `plan`, `instruction`, `created_at`, `started_at`, `finished_at` | `(visitor_id, created_at)`、`created_at`、`(project_id, created_at)`、`(status, created_at)` |
 | `run_events` | 运行事件日志（SSE 回放） | `run_id`→generation_runs(cascade), `seq`, `type`, `payload`(jsonb), `created_at` | 主键 `(run_id, seq)`，`seq` 在单 run 内自增 |
-| `published_sites` | 发布快照（与版本解耦） | `slug`(PK), `project_id`, `visitor_id`, `version_no`, `title`, `files`(jsonb), `published_at` | 重新发布覆盖本行，取消发布删除本行 |
 | ~~`git_pushes`~~ | v0.9.2 已删除（迁移 0006 `DROP TABLE`）；历史上记录 Git 推送元信息，不存 Token | — | — |
 | `app_sandboxes`（T14 新增） | 每应用沙箱记录 | `project_id`(PK,FK→projects cascade), `visitor_id`(FK→visitors cascade), `container_name`, `port`(unique), `schema_name`, `status`(none/stopped/starting/running/error), `version_no`, `admin_password_enc`, `session_secret_enc`, `last_error`, `last_access_at`, `created_at`, `updated_at` | 唯一索引 `app_sandboxes_port_uq(port)`、`app_sandboxes_status_idx(status)`；**管理员口令与会话密钥仅存 AES-256-GCM 密文** |
 
@@ -257,11 +253,10 @@ visitors 1──n projects 1──n project_versions
                   │
                   ├──1──n generation_runs 1──n run_events
                   ├──1──n project_messages（预留，当前未用）
-                  ├──0..1 published_sites（slug 唯一，随项目删除级联）
                   └──0..1 app_sandboxes（project_id 为主键，随项目删除级联）
 ```
 
-所有外键 `ON DELETE CASCADE`：删除项目会级联清理版本、运行、事件、发布快照、推送记录、沙箱记录（路由层还会额外回收容器、删源码目录、drop 应用 schema）。`published_sites` 通过 `projects.slug` 关联（同一项目仅一个 slug）。
+所有外键 `ON DELETE CASCADE`：删除项目会级联清理版本、运行、事件、沙箱记录（路由层还会额外回收容器、删源码目录、drop 应用 schema）。
 
 ### 4.3 迁移体系
 
@@ -272,11 +267,13 @@ visitors 1──n projects 1──n project_versions
 | 0000 | `0000_next_riptide.sql` | 初始化：`t1_bootstrap` 占位表 |
 | 0001 | `0001_striped_wraith.sql` | 创建 7 张业务表 + 索引 + 外键，删除 `t1_bootstrap` |
 | 0002 | `0002_drop_t1_bootstrap.sql` | 手工补充：确保 `t1_bootstrap` 被删除（早期 drizzle-kit 对「删表」会询问重命名，故先保留定义再手工补一条） |
-| 0003 | `0003_jittery_mach_iv.sql` | 新建 `git_pushes`（v0.9.2 起由 0006 删除）；`generation_runs` 增加 `spec / plan / instruction` |
+| 0003 | `0003_jittery_mach_iv.sql` | 新建 `git_pushes`（已由 0006 删除）；`generation_runs` 增加 `spec / plan / instruction` |
 | 0004 | `0004_perfect_darkstar.sql` | `generation_runs.key_source` 默认值改为 `'byok'` |
 | 0005 | `0005_sad_gorilla_man.sql` | 新建 `app_sandboxes` 表与索引（T14 沙箱） |
+| 0006 | `0006_thick_harpoon.sql` | `DROP TABLE "git_pushes" CASCADE`（v0.9.2 取消 Git 推送） |
+| 0007 | `0007_salty_professor_monster.sql` | 删除 `published_sites` 表与 `projects.slug / published_version / published_at` 列（v0.9.3 取消发布） |
 
-迁移在每次 `api` 容器启动时自动执行（幂等）；线上当前 `drizzle.__drizzle_migrations` 中 7 条均已应用（0006 删除 `git_pushes`）。
+迁移在每次 `api` 容器启动时自动执行（幂等）；线上当前 `drizzle.__drizzle_migrations` 中 8 条均已应用。
 
 ### 4.4 数据一致性要点
 
@@ -292,7 +289,7 @@ visitors 1──n projects 1──n project_versions
 
 `buildApp({ config, checkDb, repos, runService?, logger? })` 依次完成：
 
-1. **Fastify 实例**：`trustProxy: true`（Caddy 反向代理下正确取 `request.ip`）；生产日志使用 `pino`，`redact` 列表见 §9.4；`logger: false` 可关闭（测试用）。
+1. **Fastify 实例**：`trustProxy: true`（Caddy 反向代理下正确取 `request.ip`）；生产日志使用 `pino`，`redact` 列表见 §10.4；`logger: false` 可关闭（测试用）。
 2. **`onRequest` 钩子 A**：把 `request.id` 回写响应头 `x-request-id`。
 3. **`@fastify/cookie` 注册**，`decorateRequest('visitorId', null)`。
 4. **`onRequest` 钩子 B（访客会话）**：仅对 `/api/*` 生效——读取 `vsid` Cookie → `sha256` 查 `visitors`；未命中则生成 32 字节随机令牌、写库、`Set-Cookie`（`httpOnly`、`sameSite=lax`、`path=/`、`maxAge=180 天`、`secure` 仅当 `APP_BASE_URL` 为 https）。结果挂到 `request.visitorId`。**不校验签名、不写 session 表**，Cookie 是纯承载令牌。
@@ -300,7 +297,7 @@ visitors 1──n projects 1──n project_versions
    - `HttpError` → `{ code, message }` + 对应状态码，并 `warn` 日志（只记 `code/statusCode` 与 message）。
    - 其它异常 → 若 `statusCode` 在 4xx 则返回 `{ code: NOT_FOUND|VALIDATION_FAILED, message }`；否则 500 `{ code: 'INTERNAL', message: '服务内部错误，请稍后重试' }`（原始错误只进 `error` 日志，不回显给客户端）。
    - `setNotFoundHandler` → 404 `{ code: 'NOT_FOUND', message: '资源不存在' }`。
-6. **路由注册**：`health`、`session`、`projects` 始终注册；`runs / versions / publish / publicSite / settings / sandbox` 仅在传入 `runService` 时注册（纯单测可不传）。
+6. **路由注册**：`health`、`session`、`projects` 始终注册；`runs / versions / settings / sandbox` 仅在传入 `runService` 时注册（纯单测可不传）。
 
 ### 5.2 模块与路由总览
 
@@ -311,7 +308,6 @@ visitors 1──n projects 1──n project_versions
 | `routes/projects.ts` | `GET/POST /api/projects`、`GET/PATCH/DELETE /api/projects/:id` | `ProjectsRepo`、`RunService`（删除时回收沙箱） |
 | `routes/runs.ts` | `POST /api/access-code`、`POST /api/projects/:id/spec`、`POST /api/projects/:id/iterate`、`POST /api/runs/:id/{confirm,cancel}`、`GET /api/runs/:id`、`GET /api/projects/:id/runs/latest`、`GET /api/runs/:id/events`（SSE） | `RunService`、`config` |
 | `routes/versions.ts` | `GET /api/projects/:id/versions`、`GET .../versions/current`、`POST /api/projects/:id/rollback` | `DbHandle` |
-| `routes/publish.ts` | `POST/DELETE /api/projects/:id/publish`、`GET /p/:slug`（公开，302 到沙箱或休眠页） | `DbHandle`、`RunService`、`config` |
 | `routes/settings.ts` | `POST /api/settings/byok/test` | `config` |
 | `routes/sandbox.ts`（T14/T15） | `GET /api/projects/:id/sandbox`、`POST /api/projects/:id/sandbox/start`、`POST /api/projects/:id/sandbox/stop` | `RunService`、`config` |
 
@@ -328,8 +324,6 @@ visitors 1──n projects 1──n project_versions
 - **`GET /api/runs/:id`**：`GenerationRunDto`。**`GET /api/projects/:id/runs/latest`**：`{ data: run | null }`。
 - **`GET /api/runs/:id/events`**：SSE（见 §5.5）。
 - **版本**：列表按 `version_no` 倒序取 ≤30 条；`versions/current` 无版本返回 404；回滚校验目标版本存在后**插入新版本**（`versionNo = currentVersion+1`，内容复制目标版本，`createdBy='rollback'`，`tokenUsage=null`），并更新项目 `currentVersion/status/updatedAt`，返回 201 新版本 DTO。
-- **发布**：`POST .../publish` 要求 `currentVersion ≥ 1`；新发布生成 8 位随机 slug（字符集 `a-z0-9`，来自 `randomBytes`，最多重试 5 次，`onConflictDoNothing` 防并发冲突）；已发布则覆盖 `published_sites` 行；同步写 `projects.slug / published_version / published_at`；**并立即把当前版本起成沙箱容器**（`sandbox.start`，失败不阻止发布记录）。返回 200 `{ slug, url:"/p/{slug}", versionNo, publishedAt }`。`DELETE .../publish` 删除快照、清空项目发布字段、停止并回收沙箱容器，返回 204。
-- **`GET /p/:slug`**：匿名公开。命中后：若无沙箱记录（旧发布快照）→ 返回内联 HTML + CSP `sandbox`；若有沙箱记录 → `ensurePublishedLive` 确认为发布版本对应的容器，在跑则 **302 到 `http://<宿主IP>:<端口>/`**（独立源），不可用则返回「休眠中」说明页；未命中返回 404 纯 HTML 页。
 - **沙箱状态**：`GET /api/projects/:id/sandbox` 返回 `SandboxInfo { status, port, url, versionNo, lastError, adminPassword }`（仅本人可查；`adminPassword` 为解密后的管理员口令，用于登录生成物的 `/admin`）。
 
 #### 5.2.2 沙箱相关接口
@@ -528,7 +522,6 @@ type BuildEvent =
 
 **生命周期**：`touch(projectId)` 刷新 `last_access_at`；`idleCleanup()` 停止超过 `SANDBOX_IDLE_MINUTES`（默认 10）未访问的运行中容器（仅 `stop` 不删文件与数据）；删除项目时路由调用 `sandbox.remove(projectId)` → 删容器 + 删源码目录 + `DROP SCHEMA` + 删 `app_sandboxes` 行。
 
-**发布联动**：`POST .../publish` 起容器；`GET /p/:slug` 调 `runService.ensurePublishedLive(projectId, visitorId, record, versionNo)`：沙箱在跑且版本一致 → 直接返回；否则按发布版本启动后再返回；不可用则休眠页。`DELETE .../publish` 停容器。
 
 **验证（线上实测，2026-12-27）**：`GET http://<服务器IP>:18100/` 200、`/api/health` 200、`/admin` 200、`/api/auth/login` 200、未登录 `POST /api/data/items` 401、登录后 `POST` 201、`GET /api/data/items` 200 返回落库数据；`/p/<slug>` 302 到 `http://<服务器IP>:18100/`；`DELETE` 取消发布后容器回收。单测见 `test/sandbox.test.ts`（8）与 `test/sandboxService.test.ts`（6）。
 
@@ -590,28 +583,41 @@ v0.9.2 起，平台**不再提供「提交到 Git」能力**，相关实现已�
 - 删除 `git_pushes` 表与 `GIT_*` 错误码；迁移 `0006_thick_harpoon.sql` 执行 `DROP TABLE "git_pushes" CASCADE`。
 - 运行镜像不再安装 `git`（`apps/api/Dockerfile`）。
 - 前端移除设置页「Git 集成」卡片、工作台「提交到 Git」按钮与「生成成功后自动提交」开关；页面加载时会清理浏览器中遗留的 `atoms.git.v1` 本机配置（旧 Token 不残留）。
-- 旧接口现在返回 `404 NOT_FOUND`；交付渠道为沙箱预览、发布 `/p/{slug}` 与导出 ZIP。
+- 旧接口现在返回 `404 NOT_FOUND`；交付渠道为沙箱预览与导出 ZIP（v0.9.3 起发布 `/p/{slug}` 亦已下线）。
 
 > 历史实现（v0.9.1 及更早提交）见 git 历史中 `apps/api/src/mcp/git/` 与 `docs/atoms-mvp-plan.md` §5.5。
 
 ---
 
-## 9. 前端设计
+## 9. 发布功能（已下线）
 
-### 9.1 路由与页面
+v0.9.3 起，平台**不再提供「发布到独立链接」能力**，相关实现已整体移除：
+
+- 删除 `apps/api/src/routes/publish.ts`（`POST /api/projects/:id/publish`、`DELETE /api/projects/:id/publish`、`GET /p/:slug`）与 `apps/api/src/lib/publishHtml.ts`（发布页 HTML 拼装 / CSP 常量）。
+- 删除 `RunService.ensurePublishedLive()`；沙箱只由工作台「启动沙箱」与生成 / 迭代成功后自动对齐当前版本。
+- 删除 `published_sites` 表与 `projects.slug / published_version / published_at` 列；迁移 `0007_salty_professor_monster.sql` 执行 `DROP TABLE "published_sites" CASCADE` 与 `ALTER TABLE "projects" DROP COLUMN ...`。
+- 删除错误码 `PUBLISH_SLUG_CONFLICT` 与共享 DTO `PublishResponse`、`Project.slug / publishedVersion`。
+- `Caddyfile` 移除 `/p/*` 反向代理；前端删除 `Published.tsx`、`/p/:slug` 路由、工作台「发布 / 取消发布 / 查看发布页」按钮与 `publishProject / unpublishProject` 调用。
+- 旧接口与旧路径均返回 `404 NOT_FOUND`；回归测试见 `apps/api/test/projects.test.ts`「发布功能已下线」。
+- 交付渠道仅保留：工作台沙箱独立端口预览、后台 CMS 登录、对话迭代 / 版本回滚、导出 ZIP。
+
+---
+
+## 10. 前端设计
+
+### 10.1 路由与页面
 
 | 路由 | 组件 | 职责 |
 |---|---|---|
 | `/` | `Home.tsx` | 服务状态卡（`/healthz`：正常 / 数据库未连接 / 服务不可用）、想法输入框、示例想法 chip、当前 BYOK 配置提示（未配置时引导去设置）、创建项目并跳转工作台 |
 | `/projects` | `Projects.tsx` | 项目列表（状态徽章：草稿 / 生成中 / 已就绪 / 失败；时间格式化）、打开、删除；空态引导 |
-| `/projects/:id` | `Workspace.tsx`（核心页面） | 左侧：阶段进度流 + 方案卡（确认/取消）+ 当前版本信息 + 迭代输入框；右侧：「预览 / 代码 / 历史」页签，桌面/手机预览切换，发布 / 取消发布 / 导出 ZIP，模型配置下拉切换（生成中禁用）；预览区含沙箱状态条（运行中/启动中/失败）、预览地址链接、后台入口 `/admin` 与管理员口令显示/复制、启动/停止/重试按钮 |
+| `/projects/:id` | `Workspace.tsx`（核心页面） | 左侧：阶段进度流 + 方案卡（确认/取消）+ 当前版本信息 + 迭代输入框；右侧：「预览 / 代码 / 历史」页签，桌面/手机预览切换，导出 ZIP，模型配置下拉切换（生成中禁用）；预览区含沙箱状态条（运行中/启动中/失败）、预览地址链接、后台入口 `/admin` 与管理员口令显示/复制、启动/停止/重试按钮 |
 | `/settings` | `Settings.tsx` | BYOK 多配置管理（列表、设为当前、删除、增删改查；显示脱敏 Key；测试连接；表单四栏：显示名、模型名、Base URL、API Key；展示服务端白名单域名与常见地址示例）；（v0.9.2 起已移除 Git 集成卡片；进入页面会清理旧版 `atoms.git.v1` 本机配置） |
-| `/p/:slug` | `Published.tsx` | 仅 SPA 占位（生产由 Caddy 把 `/p/*` 交给 API：302 到沙箱独立端口或返回休眠说明页） |
 | `*` | `NotFound` | 页面不存在 |
 
-### 9.2 工作台交互细节
+### 10.2 工作台交互细节
 
-- 状态：`project / version / versions / run / runStatus / stages / spec / error / loadError / rightTab / codeFile / viewport / instruction / busy / notice / publishedUrl / needsByok / byokEntries / activeByokId / sandbox / sandboxMsg / sandboxBusy / previewNonce / showPassword`。
+- 状态：`project / version / versions / run / runStatus / stages / spec / error / loadError / rightTab / codeFile / viewport / instruction / busy / notice / needsByok / byokEntries / activeByokId / sandbox / sandboxMsg / sandboxBusy / previewNonce / showPassword`。
 - 阶段进度 `StageMap`：`spec / plan / iterate / review` 各含 `{status, text, summary}`，`files` 为「文件路径 → `{status, text, bytes}`」。`applyEvent` 将 SSE 事件映射到状态：`delta` 对代码文件最多保留末尾 200000 字符、对方案/计划/迭代文案保留末尾 900 字符（限内存）；`repair` 把问题列表写入 `review.text`；`sandbox` 更新沙箱运行态（starting/running/error + 端口与地址）；`failed` 展示「message（code）」。
 - 进入页面：并行加载项目、当前版本、版本列表、最新 run 与沙箱信息（`api.getSandbox`，失败不阻塞）；若有未完成 run（`queued/running/awaiting_confirm`）自动订阅其事件流；若项目尚无版本且已配置 BYOK，则 `autoStartedRef` 防止重复自动触发 `startSpec`。
 - 未配置 BYOK 时顶部/底部提示去设置页，不自动发请求；`startSpec` 遇到 `API_KEY_REQUIRED` 也切到 `needsByok` 提示。
@@ -619,48 +625,45 @@ v0.9.2 起，平台**不再提供「提交到 Git」能力**，相关实现已�
 - **预览（T15）**：`iframe src={sandbox.url}` 指向沙箱独立端口（独立源，不再用 `srcDoc`）；`sandboxRunning` 时显示「沙箱运行中 · v{versionNo}」、预览地址链接、后台入口 `/admin` 与管理员口令（默认掩码，可显示/复制）、停止按钮；启动中显示「启动沙箱中…」；失败/未运行显示状态与 `lastError`（或 `sandboxMsg`）+「启动沙箱 / 重新启动」按钮；`previewNonce` 用于强制刷新 iframe。生成结束自动刷新沙箱信息并切到预览。
 - 代码页签：`public/index.html / public/styles.css / public/app.js / public/admin.html / public/admin.js / server.js / db/schema.sql` 切换查看当前版本内容。
 - 历史页签：版本列表（版本号、changeSummary、创建时间、token 用量），当前版本高亮，旧版本提供「回滚到此版本」（回滚后重建沙箱）。
-- 发布：未发布显示「发布」按钮；已发布显示「查看发布页 ↗」（新窗口 `/p/{slug}`）与「取消发布」；取消发布后沙箱回收，需重新启动。
 - 导出：`downloadZip(title, versionNo, files)` 用 JSZip 打包七文件（经 `pickFrontFiles` 兼容旧三文件名）+ 全栈 README，文件名清洗非法字符并截断 40 字；**只包含白名单文件，绝不带设置或 Key**。
 
-### 9.3 API 封装（`apps/web/src/lib/api.ts`）
+### 10.3 API 封装（`apps/web/src/lib/api.ts`）
 
 - `rawFetch`：默认 `credentials:'same-origin'`、`Accept: application/json`、有 body 时加 `Content-Type: application/json`；网络异常抛 `ApiRequestError('NETWORK_ERROR', ..., 0)`。
 - `request<T>`：204 直接返回 `undefined`；非 2xx 解析 `{code, message}` 抛 `ApiRequestError(code, message, status)`；**若 `code === 'ACCESS_CODE_REQUIRED'` 且未重试过**，`window.prompt` 让用户输入访问码 → `POST /api/access-code` → 成功后自动重试原请求一次。
-- 导出函数与后端接口一一对应：`fetchHealth / bootstrapSession / listProjects / createProject / getProject / updateProjectTitle / deleteProject / startSpec / confirmRun / iterateProject / getRun / getLatestRun / cancelRun / listVersions / getCurrentVersion / rollbackProject / publishProject / unpublishProject / byokTest / getSandbox / startSandbox / stopSandbox`。
+- 导出函数与后端接口一一对应：`fetchHealth / bootstrapSession / listProjects / createProject / getProject / updateProjectTitle / deleteProject / startSpec / confirmRun / iterateProject / getRun / getLatestRun / cancelRun / listVersions / getCurrentVersion / rollbackProject / byokTest / getSandbox / startSandbox / stopSandbox`。
 
-### 9.4 日志脱敏（`app.ts`）
+### 10.4 日志脱敏（`app.ts`）
 
 `LOG_REDACT_PATHS` 覆盖：`req.headers.authorization`、`req.headers.cookie`、`req.headers["x-byok-key"]`、`res.headers["set-cookie"]`、`authorization`、`cookie`，替换为 `[REDACTED]`。配合代码层约束：错误信息不拼接 Key；`generation_runs` 不存 Key；异常只记录 `message` 或经 Fastify 序列化的 `err`（请求头已脱敏）。
 
 ---
 
-## 10. 安全设计
+## 11. 安全设计
 
-### 10.1 信任模型与边界
+### 11.1 信任模型与边界
 
 | 边界 | 措施 |
 |---|---|
-| 访客身份 | 匿名 Cookie `vsid`（32 字节随机 hex，HttpOnly，SameSite=Lax，180 天）；库中仅存 sha256；所有项目 / 版本 / 运行 / 发布接口按 `visitor_id` 过滤，越权与不存在统一 404（不泄露存在性） |
+| 访客身份 | 匿名 Cookie `vsid`（32 字节随机 hex，HttpOnly，SameSite=Lax，180 天）；库中仅存 sha256；所有项目 / 版本 / 运行 / 沙箱接口按 `visitor_id` 过滤，越权与不存在统一 404（不泄露存在性） |
 | 请求体 | zod 校验（长度、正则、枚举、UUID 格式）；非法 id 直接 404，避免进入 DB 查询 |
 | 模型调用（BYOK） | 必须 https、无凭据/查询串/锚点、禁止 IP、DNS 解析后禁内网、禁止重定向（不限域名，无白名单）；Key 仅请求头传入，内存使用，不落库不写日志 |
 | 生成物执行 | **每应用独立 Docker 容器**：`atoms-app-runtime:latest`，`USER 1000:1000`、只读根 + 只读 `/app` 挂载 + tmpfs `/tmp`、`--cap-drop ALL`、`no-new-privileges`、限内存 256MB/CPU 0.5/pids 128；独立宿主端口 `18100+` 即独立源；后台登录独立于平台（`ADMIN_PASSWORD` + `SESSION_SECRET` 注入环境变量，AES-256-GCM 密文存库）；生成物容器**不可**接触宿主 docker.sock |
-| 发布页隔离 | `GET /p/:slug` 302 到沙箱独立端口（独立源，读不到主站 Cookie）；旧快照兜底仍带 `PUBLISH_CSP`（`sandbox allow-scripts allow-forms allow-modals allow-popups; default-src 'none'; …`）+ `nosniff` + `no-referrer` + `no-store` |
 | 提示注入 | `BASE_SYSTEM` 声明用户想法 / 文件内容是数据、不得改变角色与输出格式；方案 / 计划输出受 zod schema 结构约束；生成物不接触服务端凭据；管理员口令/会话密钥不进 prompt、不写源码 |
 | 滥用 | 同访客并发 1、全局并发 3、每 IP 每小时生成上限、访问码限流、测试连接限流、可选 `TRIAL_ACCESS_CODE`；沙箱 `SANDBOX_MAX_APPS` 上限与空闲回收 |
 | 错误信息 | 500 统一「服务内部错误，请稍后重试」；`EngineError` 仅返回预置可读文案（不含供应商原始响应体、不含 Key） |
-| 容器 | api 非 root（`node`，uid 1000）；api 不映射宿主机端口（但挂载 docker.sock，见 §10.3）；postgres 仅绑定 `127.0.0.1`；cron / 备份目录 700 权限；日志轮转 10MB×3 |
+| 容器 | api 非 root（`node`，uid 1000）；api 不映射宿主机端口（但挂载 docker.sock，见 §11.3）；postgres 仅绑定 `127.0.0.1`；cron / 备份目录 700 权限；日志轮转 10MB×3 |
 
-### 10.2 威胁与对策（对照方案文档）
+### 11.2 威胁与对策（对照方案文档）
 
 | 威胁 | 对策 |
 |---|---|
 | 用户 Base URL 被用于 SSRF 打内网 / 云元数据 | 不限域名（v0.9 移除白名单）+ 禁 IP 字面量 + 仅 https + 出站前 DNS 解析禁内网/环回/元数据 + 禁止重定向；`byok/test` 同样走完整校验 |
-| Key 在服务端泄露 | 不落库、不进日志（pino redact）、不进 prompt、不进导出包 / 发布快照；内存中仅保留至 run 终态（`awaiting_confirm` 保留到确认） |
-| 发布页 XSS / 越权访问主站 | CSP `sandbox` 不透明源 + `default-src 'none'`；主站与发布页不同路径、无共享存储 |
+| Key 在服务端泄露 | 不落库、不进日志（pino redact）、不进 prompt、不进导出包；内存中仅保留至 run 终态（`awaiting_confirm` 保留到确认） |
 | 枚举他人项目 / 运行 | uuid v4 + 归属过滤 + 失败统一 404 |
 | 试用期被刷模型 | 限流 + 并发上限 + 访问码（可选） |
 
-### 10.3 当前安全局限（须如实告知使用方）
+### 11.3 当前安全局限（须如实告知使用方）
 
 1. **纯 HTTP**：BYOK Key 在浏览器到服务器段明文传输，仅适合试用期；正式对外需启用 HTTPS（`docs/deploy.md` §7）。
 2. **`localStorage` 明文**：共享电脑 / 浏览器扩展可读到 Key；这是「Key 只存浏览器」的固有代价。
@@ -674,7 +677,7 @@ v0.9.2 起，平台**不再提供「提交到 Git」能力**，相关实现已�
 
 ---
 
-## 11. 配置项参考
+## 12. 配置项参考
 
 `apps/api/src/lib/config.ts`（zod；空字符串视为未设置；`ConfigError` 只输出变量名与原因，不回显值）：
 
@@ -714,7 +717,7 @@ v0.9.2 起，平台**不再提供「提交到 Git」能力**，相关实现已�
 
 ---
 
-## 12. 错误码与错误处理
+## 13. 错误码与错误处理
 
 `ERROR_CODES`（`packages/shared`，共 20 个）：
 
@@ -723,56 +726,55 @@ v0.9.2 起，平台**不再提供「提交到 Git」能力**，相关实现已�
 | 准入 / 限流 | `ACCESS_CODE_REQUIRED`、`RATE_LIMITED`、`RUN_IN_PROGRESS` | 403 / 429 / 409 |
 | BYOK | `API_KEY_REQUIRED`、`BASE_URL_NOT_ALLOWED`、`PROVIDER_AUTH_FAILED`、`PROVIDER_RATE_LIMITED`、`PROVIDER_BALANCE_EXHAUSTED`、`PROVIDER_UNREACHABLE` | 400 / 400 / 400 / 400 / 400 / 502（测试连接）或记录在 run 上 |
 | 生成引擎 | `MODEL_OUTPUT_INVALID`、`VALIDATION_FAILED`、`BUILD_CANCELLED` | 记录在 run 上（SSE `failed` 事件） |
-| 发布 | `PUBLISH_SLUG_CONFLICT` | — |
 | 通用 | `NOT_FOUND`、`INTERNAL` | 404 / 500 |
 
 统一响应体：`{ code: ErrorCode, message: string }`。运行期失败同时记录在 `generation_runs.error_code`，并通过 SSE 的 `failed` 事件推给前端。
 
 ---
 
-## 13. 测试与质量验证
+## 14. 测试与质量验证
 
-### 13.1 自动化单测（60 个，`pnpm test` 当前全通过）
+### 14.1 自动化单测（61 个，`pnpm test` 当前全通过）
 
 | 文件 | 数量 | 覆盖内容 |
 |---|---|---|
 | `test/config.test.ts` | 9 | 必填校验、移除白名单后旧变量被忽略、fail-fast 等 |
 | `test/byokBaseUrl.test.ts` | 8 | `validateByokBaseUrl`（https、IP、查询串、凭据、任意公网域名通过）、私网 IP 判定、DNS 解析校验（已移除 `isHostAllowed`） |
-| `test/engine.test.ts` | 13 | `MockProvider` 跑通 spec→plan→**七文件**→校验→迭代；校验规则（缺文件 / JS 语法 / CSS 花括号 / 后台与 server 规则）；截断重试（finish_reason=length）；Provider 默认不传 max_tokens；各阶段提示词不带 maxTokens；OpenAI Provider 的 401/400 降级；发布 HTML 与 CSP；`readModelHeaders / resolveActiveModel` |
+| `test/engine.test.ts` | 12 | `MockProvider` 跑通 spec→plan→**七文件**→校验→迭代；校验规则（缺文件 / JS 语法 / CSS 花括号 / 后台与 server 规则）；截断重试（finish_reason=length）；Provider 默认不传 max_tokens；各阶段提示词不带 maxTokens；OpenAI Provider 的 401/400 降级；`readModelHeaders / resolveActiveModel` |
 | `test/health.test.ts` | 6 | `/healthz` 200/503、404 契约、错误处理、日志脱敏配置 |
-| `test/projects.test.ts` | 14 | `bootstrap` 响应形状、访客 Cookie、项目 CRUD、越权 404、输入校验（含超长想法不再被拒）、访问码流程 |
+| `test/projects.test.ts` | 16 | `bootstrap` 响应形状、访客 Cookie、项目 CRUD、越权 404、输入校验（含超长想法不再被拒）、访问码流程、Git 下线回归、发布下线回归 |
 | `test/sandbox.test.ts`（T14 新增） | 4 | Docker 容器创建参数（User `1000:1000`、ReadonlyRootfs、Memory 256MB、NanoCpus 0.5、只读 bind、SecurityOpt/CapDrop、PortBindings、NetworkMode）；start/stop/remove 状态机；`demuxDockerLogs`；`sealSecret/openSecret` 与口令格式；容器名/schema 名派生 |
 | `test/sandboxService.test.ts`（T14 新增） | 6 | `ensureRecord` 端口递增分配与口令封装、`startWithFiles` 全流程（写文件、建 schema、环境变量含 `search_path`、容器规格、探活）、启动失败回退 `error` 与日志、SQL 注入校验（拒 DROP/TRUNCATE）、`remove` 清理 |
 
 测试替身：`test/testConfig.ts`（`makeTestConfig`、`makeByokTestConfig`）、`InMemoryVisitorsRepo`、`InMemoryProjectsRepo`；单测不依赖 Postgres（`buildApp` 可不传 `runService`）。
 
-### 13.2 线上 e2e（`.workbuddy/tools/e2e-byok.mjs`，14 项全 PASS）
+### 14.2 线上 e2e（`.workbuddy/tools/e2e-byok.mjs`，14 项全 PASS）
 
 对线上 `http://<服务器IP>` 执行（v0.9 起已移除域名白名单，原「非白名单域名 → 400 BASE_URL_NOT_ALLOWED」断言改为「非白名单公网 https 域名可达并返回 PROVIDER_AUTH_FAILED」）：`/healthz` 200 且 db up；bootstrap 返回 `byokRequired:true`，且不含 `byokProviders/quota/modelModes`（v0.9 起也不含 `byokAllowedHosts`）；创建项目 201；`/spec` 缺全部模型头 → 400 `API_KEY_REQUIRED`；缺 Base URL → 400 `API_KEY_REQUIRED`；http Base URL → 400 `BASE_URL_NOT_ALLOWED`；IP Base URL → 400 `BASE_URL_NOT_ALLOWED`；非白名单域名 → 400 `BASE_URL_NOT_ALLOWED`；缺模型名 → 400 `API_KEY_REQUIRED`；缺 Key → 400 `API_KEY_REQUIRED`；`/iterate` 缺头 → 400 `API_KEY_REQUIRED`；`/byok/test` 假 Key → 非 500 且返回可读 code；`/byok/test` 非白名单 → 400 `BASE_URL_NOT_ALLOWED`（不发外网请求）；删除项目 204。
 
-### 13.3 已完成的运行验证
+### 14.3 已完成的运行验证
 
-- 本机 `pnpm typecheck`、`pnpm build`、`pnpm test`（60/60）通过。
+- 本机 `pnpm typecheck`、`pnpm build`、`pnpm test`（61/61）通过。
 - 线上：三容器 healthy；`api` 以 uid 1000 运行；启动迁移自动执行（7 条，含 `app_sandboxes` 与删除 `git_pushes`）且重启不报错；优雅关闭日志正常；重启后数据留存。
 - 运维实跑：`install-ops.sh` 写入 `/etc/cron.d/atoms-ops`（cron active）；手动备份生成 `atoms-20261227-141604.sql.gz`（24K）；恢复演练成功；`healthcheck.sh` exit 0；日志无 Key 明文。
-- **沙箱线上验证（2026-12-27）**：安全组放行 `18100–20000`；`atoms-app-runtime:latest` 构建成功且镜像内 `express/pg` 可用；`/opt/atoms-sandbox` 属主 1000:1000；启动沙箱后台容器，公网 `GET http://<服务器IP>:18100/` 200、`/api/health` 200、`/admin` 200、`/admin.js` 200、`/api/auth/login` 200；未登录 `POST /api/data/items` 401；登录后 `POST /api/data/items` 201、`GET /api/data/items` 200 读到数据（UTF-8 中文正常）；`/p/<slug>` 302 到 `http://<服务器IP>:18100/`；测试容器/数据/schema 已清理。
+- **沙箱线上验证（2026-12-27）**：安全组放行 `18100–20000`；`atoms-app-runtime:latest` 构建成功且镜像内 `express/pg` 可用；`/opt/atoms-sandbox` 属主 1000:1000；启动沙箱后台容器，公网 `GET http://<服务器IP>:18100/` 200、`/api/health` 200、`/admin` 200、`/admin.js` 200、`/api/auth/login` 200；未登录 `POST /api/data/items` 401；登录后 `POST /api/data/items` 201、`GET /api/data/items` 200 读到数据（UTF-8 中文正常）；测试容器/数据/schema 已清理。
 - 参数校验：`e2e-byok.mjs` 14/14；此前线上 T2 公网实测通过。
 
-### 13.4 尚未验证 / 测试盲区
+### 14.4 尚未验证 / 测试盲区
 
-1. **真实模型端到端**：需用户在浏览器填入真实 API Key 走完「创建 → 方案 → 确认 → 构建 → 七文件生成 → 真启动校验 → 预览 → 后台登录 → 迭代 → 发布」。单元测试用 `MockProvider` 覆盖流水线逻辑，真实服务商的流式差异（`response_format` 不支持、`stream_options` 忽略、速率限制）仅在 `openaiProvider` 层做了兼容处理，未经多方实测。
+1. **真实模型端到端**：需用户在浏览器填入真实 API Key 走完「创建 → 方案 → 确认 → 构建 → 七文件生成 → 真启动校验 → 预览 → 后台登录 → 迭代 → 导出 ZIP」。单元测试用 `MockProvider` 覆盖流水线逻辑，真实服务商的流式差异（`response_format` 不支持、`stream_options` 忽略、速率限制）仅在 `openaiProvider` 层做了兼容处理，未经多方实测。
 2. **真实模型生成的全栈七文件通过真启动校验**：`MockProvider` 的七文件已跑通（含 `desc` 保留字修复），但不同模型写出的 `server.js` / `db/schema.sql` 质量差异需用真实 Key 验证回修闭环。
 4. **SSE 断线续看**：服务端 `after_seq` / `Last-Event-ID` 有实现与逻辑审查，未做浏览器断网重连的自动化测试。
 5. **移动端 / 交叉浏览器**：未系统测试。
-6. **沙箱出网防护**：当前生成物容器可出网（见 §10.3 第 7 条），未做 egress 限制与验证。
+6. **沙箱出网防护**：当前生成物容器可出网（见 §11.3 第 7 条），未做 egress 限制与验证。
 
 ---
 
-## 14. 运维手册摘要
+## 15. 运维手册摘要
 
 完整内容见 `docs/deploy.md`，此处列出关键事实：
 
-### 14.1 服务器现状（截至本文档版本）
+### 15.1 服务器现状（截至本文档版本）
 
 - 地址：`<服务器IP>`（当前纯 HTTP 80）；部署目录 `/opt/atoms-mvp`（由 git archive 包解压，`docker compose up -d --build` 启动）。
 - `.env`：BYOK-only，v0.9 已删除 `BYOK_ALLOWED_HOSTS` 行；已清理旧的 `PLATFORM_*` 变量；历史备份在服务器用户主目录的 `.env` 备份文件中；**v0.8 追加沙箱段**（`SANDBOX_ENABLED=true`、`SANDBOX_NETWORK=atoms-apps`、`SANDBOX_NETWORK_INTERNAL=false`、`SANDBOX_INTERNAL_PROBE=true`、`SANDBOX_HOST_PATH=/opt/atoms-sandbox`、`SANDBOX_DB_HOST=postgres`、`DOCKER_SOCKET_GID=<socket gid>`）。
@@ -781,30 +783,30 @@ v0.9.2 起，平台**不再提供「提交到 Git」能力**，相关实现已�
 - 访问方式：部署与 e2e 脚本位于本机 `.workbuddy/tools/`（未入库；`.workbuddy/` 已在 `.gitignore`）。
 - 曾出现云厂商故障导致 22/80 不可达，恢复后服务器曾重启；容器 `restart: unless-stopped` 自动恢复。
 
-### 14.2 备份与恢复
+### 15.2 备份与恢复
 
 - `bash scripts/backup-db.sh`：`docker compose exec -T postgres pg_dump`（按 `.env` 逐行读取键，不 `source` 整个文件）→ gzip → `${BACKUP_DIR}/atoms-YYYYMMDD-HHMMSS.sql.gz` → 清理超过 `RETAIN_DAYS` 的旧备份；使用锁文件防并发；配置 `OFFSITE_TARGET` 时 rsync 异地。
 - `bash scripts/restore-db.sh <file>`：默认**演练**——建临时库 `atoms_restore_check`，导入后校验表数量与行数，再删除（`--keep` 保留）；`--production --yes` 才覆盖生产库（带确认保护）。
 - 恢复生产后建议重启 `api` 让进程内状态（run 队列、内存模型）与库一致。
 
-### 14.3 健康检查与告警
+### 15.3 健康检查与告警
 
 - `bash scripts/healthcheck.sh`：`curl -sS -m 10 ${BASE_URL}/healthz`，要求 HTTP 200 且 body 含 `"ok":true` 与 `"db":"up"`；失败写 `${HEALTH_LOG}`，若设置 `HEALTH_ALERT_WEBHOOK` 则 POST `{"text":"..."}`。
 - cron：`30 3 * * *` 备份（追加 `/var/log/atoms-backup.log`）；`*/5 * * * *` 探活（追加 `/var/log/atoms-health.log`）。
 
-### 14.4 升级与回滚
+### 15.4 升级与回滚
 
 1. 本机 `git archive --format=tar.gz -o atoms-mvp.tgz HEAD` 打包 → 上传到服务器 `/tmp/atoms-mvp.tgz`（`scp` 偶发被重置，可用 `cat file | ssh ... "cat > /tmp/..."`）→ 备份 `.env` → 解压覆盖 `/opt/atoms-mvp` → `docker compose up -d --build` → 检查 `docker compose ps` 与 `/healthz` → 跑线上 e2e。升级时不要删 `/opt/atoms-sandbox`；若改了 `apps/app-runtime/Dockerfile` 需重新 `docker build -t atoms-app-runtime:latest .`。
 2. 回滚：代码回退到上一 commit 后重新打包部署并重建；数据库结构回退需另行处理（迁移只前向执行）。当前未使用固定镜像 tag，重建依赖本地缓存 / 远程构建。
 3. 沙箱专项：`docker ps -a --filter name=atoms-app` 查看应用容器；`docker logs <容器名> --tail 50` 看生成物日志；`docker exec atoms-mvp-postgres-1 psql -U atoms -d atoms -tAc "select nspname from pg_namespace where nspname like 'app_%'"` 查应用 schema；清理单个应用：工作台删除项目（自动删容器 + 目录 + schema）。
 
-### 14.5 启用 HTTPS（拿到域名后）
+### 15.5 启用 HTTPS（拿到域名后）
 
 按 `docs/deploy.md` §7：将 `Caddyfile` 站点从 `:8080` 改为域名站点并移除 `auto_https off`，compose 映射 80/443，`.env` 的 `APP_BASE_URL` 改 `https://域名`（Cookie 自动加 `Secure`），`docker compose up -d --build`；国内服务器需先完成 ICP 备案。同时建议：修改服务器 root 密码、配置 SSH 仅密钥登录、关闭密码认证。
 
 ---
 
-## 15. 已知限制与技术债
+## 16. 已知限制与技术债
 
 | 项 | 现状 | 影响 / 后续 |
 |---|---|---|
@@ -813,21 +815,19 @@ v0.9.2 起，平台**不再提供「提交到 Git」能力**，相关实现已�
 | `project_messages` 未使用 | 表已建但无读写 | 对话历史目前只通过版本 `changeSummary` 与 `generation_runs.instruction` 体现；M1 可接入 |
 | 无 CI/CD | 手工打包部署 | 可加 GitHub Actions：typecheck + test + build + 镜像推送 |
 | 生成物固定 7 文件 | 不支持多页面独立文件、资源文件、图片 | 与 MVP 范围一致；扩展需放宽 `validators` 白名单与 `APP_FILES` |
-| 发布页 CSP `connect-src https:` 较宽 | 允许旧快照模式生成物请求任意 https 接口 | 属产品取舍；T17 后发布 302 到独立源，不再经过 CSP 网关 |
 | 沙箱网络 `atoms-apps` 可出网 | Docker internal 网络不支持端口发布，改用普通 bridge | 应用容器可访问外网；如需禁出网需在宿主 iptables 层做 egress 白名单 |
 | 每应用 schema 共用 DB 用户 `atoms` | 隔离依赖 `search_path` 而非独立角色 | 恶意生成物理论上可跨 schema 读写；后续应为每应用建独立 DB 角色并授权仅本 schema |
 | 沙箱端口公网可直接访问 | 无平台鉴权，仅靠不可枚举端口 | 单人自用可接受；多人使用前需在容器前加访问控制 |
 | `app_runtime` 镜像仅预装 express@4 + pg@8 | 生成物只能依赖这两个 npm 包 + Node 内置模块 | 扩大依赖需更新 `apps/app-runtime/Dockerfile` 并在 prompt 中声明 |
-| `Published.tsx` 占位 | 生产路由由 Caddy 交给 API；仅 SPA 内跳转无实际内容 | 保留以免直接访问 SPA 路由时空白；如需展示可改为请求 `/p/:slug` 快照 |
 | 前端未使用 SSE `after_seq` 续传 | 新事件流固定 `after_seq=0`（服务端可回放，浏览器自动重连会带 `Last-Event-ID`） | 长时间断网重连可续看，但组件层未持久化 `lastSeq`；如需严格续看可改 `EventSource` 封装 |
 | 无速率限制的测试接口成本 | `byok/test` 每 IP 20 次 / 10 分钟 | 可接受；跨 IP 滥用需在网关层处理 |
-| 错误码 `BUILD_CANCELLED`、`PUBLISH_SLUG_CONFLICT` 已定义但未实际抛出 | 取消走 `AbortError` 分支；slug 冲突用重试 + `onConflictDoNothing` | 保留占位，便于后续细化 |
+| 错误码 `BUILD_CANCELLED` 已定义但未实际抛出 | 取消走 `AbortError` 分支 | 保留占位，便于后续细化 |
 
 ---
 
-## 16. 扩展指引（二次开发）
+## 17. 扩展指引（二次开发）
 
-### 16.1 新增一个后端接口
+### 17.1 新增一个后端接口
 
 1. 在 `packages/shared/src/index.ts` 定义 DTO 类型与（如需）错误码，`pnpm --filter @atoms/shared build`。
 2. 在 `apps/api/src/routes/<域>.ts` 中 `app.get/post(...)`，复用 `HttpError / badRequest / notFound`、`requireVisitorId`、zod schema、限流器。
@@ -835,21 +835,21 @@ v0.9.2 起，平台**不再提供「提交到 Git」能力**，相关实现已�
 4. 在 `apps/web/src/lib/api.ts` 添加封装；页面调用。
 5. 测试：路由级用 `buildApp` + `InMemory*Repo`；纯函数直接单测。
 
-### 16.2 改动数据模型
+### 17.2 改动数据模型
 
 1. 修改 `apps/api/src/db/schema.ts`。
 2. `pnpm db:generate` 生成迁移 SQL 到 `apps/api/drizzle/`；检查 SQL（drizzle-kit 对删表 / 重命名会交互询问，必要时手动补迁移并更新 `meta/_journal.json`）。
 3. 重启 `api` 容器自动执行迁移；同步更新本文档 §4。
 
-### 16.3 替换 / 增加模型服务商
+### 17.3 替换 / 增加模型服务商
 
 当前所有 OpenAI 兼容服务商都走「用户手填 Base URL」，且 v0.9 起不设域名白名单——新增服务商无需改配置、无需重启，直接在设置页填 Base URL + 模型 + Key 即可。仅当需要非 OpenAI 协议（如 Anthropic 原生、Gemini 原生）时才需新增 `LLMProvider` 实现，在 `modelResolver.resolveActiveModel` 中按域名或协议选择，并在请求头 / 设置页增加对应字段。
 
-### 16.4 接入外部队列或水平扩容
+### 17.4 接入外部队列或水平扩容
 
 `RunService` 的进程内状态集中为：`queue/active`（调度）、`controllers`（取消）、`models`（BYOK 模型）、`listeners`（SSE 广播）、`seqs`（事件序号）。扩容需要：调度改为 DB 抢占（`UPDATE ... WHERE status='queued' ... FOR UPDATE SKIP LOCKED`）或外部队列；SSE 广播改为 Redis Pub/Sub；`models` 改为确认时由前端再次随 `X-Byok-*` 头传入（当前 confirm 不带头，依赖内存）。`run_events` 与状态机设计已支持该演进（见 `runService.ts` 顶部注释）。
 
-### 16.5 扩展沙箱运行时（新增包 / 新语言 / 禁出网）
+### 17.5 扩展沙箱运行时（新增包 / 新语言 / 禁出网）
 
 - **新增 npm 依赖**：改 `apps/app-runtime/Dockerfile` 的 `npm install -g express@4 pg@8 ...` → 重新 `docker build -t atoms-app-runtime:latest .`；同步在 `prompts.ts` 的 `server` 规则里声明「只允许依赖 express / pg / node:*」并列出新包。注意镜像变大与冷启动时间。
 - **换后端语言（如 Python/FastAPI）**：需新镜像（`python:3.12-slim` + fastapi/uvicorn/psycopg）、改 `prompts.ts` 的 `server`/`sql` 规则、`validators.ts` 的 `server.js` 校验（语法编译方式、健康检查路径约定）、`sandbox.ts` 的启动命令 `cmd` 与依赖注入；工作量集中在引擎与校验，编排层只需按 `cmd` 适配。
@@ -857,9 +857,9 @@ v0.9.2 起，平台**不再提供「提交到 Git」能力**，相关实现已�
 
 ---
 
-## 17. 附录
+## 18. 附录
 
-### 17.1 一次完整生成的时序
+### 18.1 一次完整生成的时序
 
 ```
 浏览器                    API / RunService                  模型服务商             PostgreSQL
@@ -885,10 +885,10 @@ v0.9.2 起，平台**不再提供「提交到 Git」能力**，相关实现已�
   │◀── run_status: succeeded ──│ 写 run_events                                        │
   │ (SSE end) → 刷新项目/版本/沙箱 │                                                      │
   │ iframe src=http://<host>:18100/ · /admin 登录 · /api/data/items 读写                  │
-  │ POST .../publish → 302 /p/{slug} → 沙箱端口 · 导出 ZIP · iterate · rollback             │
+  │ 沙箱独立端口预览 · 导出 ZIP · iterate · rollback                                       │
 ```
 
-### 17.2 关键文件索引
+### 18.2 关键文件索引
 
 | 关注点 | 文件 |
 |---|---|
@@ -899,13 +899,12 @@ v0.9.2 起，平台**不再提供「提交到 Git」能力**，相关实现已�
 | 每应用沙箱编排 | `apps/api/src/lib/{sandbox,dockerClient,secretBox}.ts`、`apps/api/src/routes/sandbox.ts`、`apps/app-runtime/Dockerfile` |
 | BYOK 与 SSRF 防护 | `apps/api/src/lib/modelResolver.ts`、`apps/api/src/routes/{runs,settings}.ts` |
 | SSE | `apps/api/src/routes/runs.ts`、`apps/web/src/app/pages/Workspace.tsx` |
-| 发布 / 快照 / CSP | `apps/api/src/routes/publish.ts`、`apps/api/src/lib/publishHtml.ts` |
 | 前端模型配置 / 预览导出 | `apps/web/src/lib/{settings,preview,api}.ts` |
 | 数据模型与迁移 | `apps/api/src/db/{schema,client,migrate}.ts`、`apps/api/drizzle/` |
 | 共享契约 | `packages/shared/src/index.ts` |
 | 运维脚本 | `scripts/*.sh`、`docs/deploy.md` |
 
-### 17.3 术语表
+### 18.3 术语表
 
 | 术语 | 含义 |
 |---|---|
@@ -914,7 +913,6 @@ v0.9.2 起，平台**不再提供「提交到 Git」能力**，相关实现已�
 | run | 一次生成任务（`generation_runs` 一行），状态在 §6.1 的状态机内流转 |
 | version | 一次成功交付的固化产物快照（`project_versions` 一行），不可变 |
 | 方案卡 | `awaiting_confirm` 阶段展示的 `BuildSpec`，用户确认后才进入构建 |
-| slug | 发布页的 8 位随机短标识（`/p/{slug}`） |
 | `vsid` | 匿名访客 Cookie 令牌（库里存 sha256） |
 | `tpass` | 试用访问码通过后的签名 Cookie |
 | 沙箱 | 每应用独立 Docker 容器 + 独立宿主端口 + 独立 Postgres schema 的运行时环境（`atoms-app-runtime:latest`） |

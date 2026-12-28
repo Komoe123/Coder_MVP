@@ -10,9 +10,6 @@ export interface ProjectRecord {
   idea: string;
   status: string;
   currentVersion: number;
-  slug: string | null;
-  publishedVersion: number | null;
-  publishedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -98,9 +95,6 @@ export class InMemoryProjectsRepo implements ProjectsRepo {
       idea: input.idea,
       status: 'draft',
       currentVersion: 0,
-      slug: null,
-      publishedVersion: null,
-      publishedAt: null,
       createdAt: now,
       updatedAt: now,
     };

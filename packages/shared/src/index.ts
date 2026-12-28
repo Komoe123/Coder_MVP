@@ -13,7 +13,6 @@ export const ERROR_CODES = [
   'MODEL_OUTPUT_INVALID',
   'VALIDATION_FAILED',
   'BUILD_CANCELLED',
-  'PUBLISH_SLUG_CONFLICT',
   'NOT_FOUND',
   'INTERNAL',
 ] as const;
@@ -49,8 +48,6 @@ export interface Project {
   idea: string;
   status: ProjectStatus;
   currentVersion: number;
-  slug: string | null;
-  publishedVersion: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -183,13 +180,6 @@ export interface IterateInput {
 
 export interface RollbackInput {
   versionNo: number;
-}
-
-export interface PublishResponse {
-  slug: string;
-  url: string;
-  versionNo: number;
-  publishedAt: string;
 }
 
 export interface ByokTestResponse {

@@ -26,11 +26,6 @@
 		}
 	}
 
-	# 发布页：由 API 返回带 CSP sandbox 响应头的内联快照（不透明源，与主站隔离）
-	handle /p/* {
-		reverse_proxy api:3000
-	}
-
 	# SPA 静态资源 + history fallback
 	handle {
 		root * /srv/web

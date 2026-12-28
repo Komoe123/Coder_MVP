@@ -52,7 +52,7 @@ psql_exec() {
 count_rows() {
   local db="$1"
   local out=""
-  for t in visitors projects project_versions generation_runs run_events published_sites app_sandboxes; do
+  for t in visitors projects project_versions generation_runs run_events app_sandboxes; do
     local c
     c="$(psql_exec "$db" "select count(*) from ${t}" 2>/dev/null || echo "?")"
     out="${out} ${t}=${c}"

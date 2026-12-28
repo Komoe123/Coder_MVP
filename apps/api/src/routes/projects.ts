@@ -64,8 +64,6 @@ function toProject(record: ProjectRecord): Project {
     idea: record.idea,
     status: record.status as Project['status'],
     currentVersion: record.currentVersion,
-    slug: record.slug,
-    publishedVersion: record.publishedVersion,
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
   };

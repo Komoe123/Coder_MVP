@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import { BrowserRouter, NavLink, Outlet, Route, Routes } from 'react-router-dom';
 import Home from './app/pages/Home';
-import Published from './app/pages/Published';
 import Projects from './app/pages/Projects';
 import Settings from './app/pages/Settings';
 import Workspace from './app/pages/Workspace';
@@ -68,7 +67,6 @@ export default function App() {
           <Route path="/projects" element={<Projects />} />
           <Route path="/projects/:id" element={<Workspace />} />
           <Route path="/settings" element={<Settings />} />
-          <Route path="/p/:slug" element={<Published />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

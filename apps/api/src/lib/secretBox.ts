@@ -3,7 +3,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 /**
  * 应用级密钥加解密（T14）：
  * 每个生成应用需要自己的后台管理员口令与会话签名密钥，平台用 SESSION_SECRET 派生 AES-256-GCM 密钥加密后存库，
- * 仅用于重建容器时注入环境变量；源码 / 导出包 / 发布页 / prompt 里都不出现明文。
+ * 仅用于重建容器时注入环境变量；源码 / 导出包 / prompt 里都不出现明文。
  */
 function deriveKey(platformSecret: string): Buffer {
   return createHash('sha256').update(`atoms-app-secret:${platformSecret}`).digest();

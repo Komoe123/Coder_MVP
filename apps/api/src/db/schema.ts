@@ -35,9 +35,6 @@ export const projects = pgTable(
     // draft | building | ready | failed
     status: text('status').notNull().default('draft'),
     currentVersion: integer('current_version').notNull().default(0),
-    slug: text('slug').unique(),
-    publishedVersion: integer('published_version'),
-    publishedAt: timestamp('published_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -134,21 +131,6 @@ export const runEvents = pgTable(
   },
   (t) => [primaryKey({ columns: [t.runId, t.seq] })],
 );
-
-/** 发布快照：与版本解耦，重新发布覆盖本行，取消发布删除本行 */
-export const publishedSites = pgTable('published_sites', {
-  slug: text('slug').primaryKey(),
-  projectId: uuid('project_id')
-    .notNull()
-    .references(() => projects.id, { onDelete: 'cascade' }),
-  visitorId: uuid('visitor_id')
-    .notNull()
-    .references(() => visitors.id, { onDelete: 'cascade' }),
-  versionNo: integer('version_no').notNull(),
-  title: text('title').notNull(),
-  files: jsonb('files').$type<Record<string, string>>().notNull(),
-  publishedAt: timestamp('published_at', { withTimezone: true }).notNull().defaultNow(),
-});
 
 /**
  * 每应用运行时沙箱（T14）：一个项目对应一个容器 + 一个独立端口 + 一个 Postgres schema

@@ -21,7 +21,6 @@ import { registerProjectRoutes } from './routes/projects.js';
 import { registerSessionRoutes } from './routes/session.js';
 import { registerRunRoutes } from './routes/runs.js';
 import { registerVersionRoutes } from './routes/versions.js';
-import { registerPublishRoutes, registerPublicSiteRoutes } from './routes/publish.js';
 import { registerSettingsRoutes } from './routes/settings.js';
 import { registerSandboxRoutes } from './routes/sandbox.js';
 
@@ -39,7 +38,7 @@ export interface BuildAppOptions {
   config: AppConfig;
   checkDb: HealthDeps['checkDb'];
   repos: AppRepos;
-  /** 有 db 时（生产 / 集成）提供；纯单测可不传，此时不注册需要数据库的业务路由（runs/versions/publish/...） */
+  /** 有 db 时（生产 / 集成）提供；纯单测可不传，此时不注册需要数据库的业务路由（runs/versions/settings/sandbox/...） */
   runService?: RunService;
   /** 测试时传 false 关日志；不传则使用生产日志配置 */
   logger?: FastifyServerOptions['logger'];
@@ -120,8 +119,6 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
       const runService = opts.runService;
       await registerRunRoutes(instance, { runService, config: opts.config });
       await registerVersionRoutes(instance, { db: runService.db });
-      await registerPublishRoutes(instance, { db: runService.db, runService, config: opts.config });
-      await registerPublicSiteRoutes(instance, { db: runService.db, runService, config: opts.config });
       await registerSettingsRoutes(instance, { config: opts.config });
       await registerSandboxRoutes(instance, { runService, config: opts.config });
     }

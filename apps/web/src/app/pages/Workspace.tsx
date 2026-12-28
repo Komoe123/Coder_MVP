@@ -165,7 +165,6 @@ export default function Workspace() {
   const [instruction, setInstruction] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [publishedUrl, setPublishedUrl] = useState<string | null>(null);
   // T15：应用运行时沙箱（独立容器 + 独立端口 / 独立源）
   const [sandbox, setSandbox] = useState<SandboxInfo | null>(null);
   const [sandboxMsg, setSandboxMsg] = useState<string | null>(null);
@@ -276,8 +275,6 @@ export default function Workspace() {
     setProject(p);
     setVersion(v);
     setVersions(vs);
-    if (p.slug && p.publishedVersion) setPublishedUrl(`/p/${p.slug}`);
-    else setPublishedUrl(null);
     // 沙箱信息失败不影响主流程
     try {
       setSandbox(await api.getSandbox(projectId));
@@ -418,7 +415,6 @@ export default function Workspace() {
         const p = await api.getProject(id);
         if (cancelled) return;
         setProject(p);
-        if (p.slug && p.publishedVersion) setPublishedUrl(`/p/${p.slug}`);
         setSandboxMsg(null);
         setSandbox(null);
         void api
@@ -563,37 +559,6 @@ export default function Workspace() {
       } else {
         setError(err instanceof ApiRequestError ? err.message : '发起迭代失败，请重试');
       }
-    }
-  }
-
-  async function handlePublish(): Promise<void> {
-    if (!project) return;
-    setBusy('publish');
-    setError(null);
-    try {
-      const r = await api.publishProject(project.id);
-      setPublishedUrl(r.url);
-      setNotice(`已发布 v${r.versionNo}`);
-      await refreshData(project.id);
-    } catch (err) {
-      setError(err instanceof ApiRequestError ? err.message : '发布失败');
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function handleUnpublish(): Promise<void> {
-    if (!project) return;
-    setBusy('unpublish');
-    try {
-      await api.unpublishProject(project.id);
-      setPublishedUrl(null);
-      setNotice('已取消发布');
-      await refreshData(project.id);
-    } catch (err) {
-      setError(err instanceof ApiRequestError ? err.message : '取消发布失败');
-    } finally {
-      setBusy(null);
     }
   }
 
@@ -955,35 +920,6 @@ export default function Workspace() {
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              {publishedUrl ? (
-                <>
-                  <a
-                    href={publishedUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-emerald-700 hover:bg-emerald-100"
-                  >
-                    查看发布页 ↗
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => void handleUnpublish()}
-                    disabled={busy === 'unpublish'}
-                    className="rounded-md border border-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-                  >
-                    取消发布
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void handlePublish()}
-                  disabled={!version || busy === 'publish'}
-                  className="rounded-md border border-slate-200 px-2 py-1 text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  发布
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => void handleExport()}
@@ -995,14 +931,6 @@ export default function Workspace() {
             </div>
           </div>
 
-          {publishedUrl ? (
-            <div className="border-b border-emerald-100 bg-emerald-50 px-3 py-1.5 text-[11px] text-emerald-700">
-              发布链接：
-              <a href={publishedUrl} target="_blank" rel="noreferrer" className="underline">
-                {typeof window !== 'undefined' ? window.location.origin + publishedUrl : publishedUrl}
-              </a>
-            </div>
-          ) : null}
           {sandboxRunning && adminUrl ? (
             <div className="flex flex-wrap items-center gap-2 border-b border-indigo-100 bg-indigo-50 px-3 py-1.5 text-[11px] text-indigo-800">
               <span className="font-medium">后台 CMS：</span>

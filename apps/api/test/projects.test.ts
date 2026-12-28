@@ -109,8 +109,6 @@ describe('项目 CRUD', () => {
       idea: IDEA,
       status: 'draft',
       currentVersion: 0,
-      slug: null,
-      publishedVersion: null,
     });
     expect(body.title.length).toBeGreaterThan(0);
     expect(body.title.length).toBeLessThanOrEqual(24);
@@ -281,5 +279,39 @@ describe('Git 推送功能已下线', () => {
     const shared = await import('@atoms/shared');
     expect(shared.ERROR_CODES.some((c) => c.startsWith('GIT_'))).toBe(false);
     expect('gitTest' in shared.API_PATHS).toBe(false);
+  });
+});
+
+describe('发布功能已下线', () => {
+  it('旧发布接口不再注册：publish / DELETE publish / GET /p/:slug 均返回 404', async () => {
+    const { app } = await makeApp();
+    const pub = await app.inject({
+      method: 'POST',
+      url: '/api/projects/00000000-0000-0000-0000-000000000000/publish',
+    });
+    expect(pub.statusCode).toBe(404);
+    expect(pub.json()).toMatchObject({ code: 'NOT_FOUND' });
+
+    const unpub = await app.inject({
+      method: 'DELETE',
+      url: '/api/projects/00000000-0000-0000-0000-000000000000/publish',
+    });
+    expect(unpub.statusCode).toBe(404);
+
+    const site = await app.inject({ method: 'GET', url: '/p/abc12345' });
+    expect(site.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('发布相关错误码已从共享契约中移除；项目 DTO 不再含 slug / publishedVersion', async () => {
+    const shared = await import('@atoms/shared');
+    expect(shared.ERROR_CODES.includes('PUBLISH_SLUG_CONFLICT' as never)).toBe(false);
+    const { app } = await makeApp();
+    const res = await app.inject({ method: 'POST', url: '/api/projects', payload: { idea: IDEA } });
+    const body = res.json() as Record<string, unknown>;
+    expect('slug' in body).toBe(false);
+    expect('publishedVersion' in body).toBe(false);
+    expect('publishedAt' in body).toBe(false);
+    await app.close();
   });
 });

@@ -109,30 +109,6 @@ export class RunService {
 
   // ---------------- 启动恢复 ----------------
 
-  /**
-   * T17：公开访问 /p/:slug 时确保应用可访问。
-   * - 沙箱已在运行且版本一致 → 直接返回记录（刷新 last_access_at）；
-   * - 沙箱未运行（被空闲回收）→ 按发布版本重新启动容器（复用源码目录与数据 schema，数据不丢）；
-   * - 版本不一致（发布后又有新迭代未重新发布）→ 让发布指向未运行状态，由访问者决定是否唤醒。
-   * 返回 null 表示无法提供服务（调用方展示休眠页）。
-   */
-  async ensurePublishedLive(
-    projectId: string,
-    visitorId: string,
-    record: { status: string; port: number; versionNo: number | null },
-    publishedVersionNo: number,
-  ): Promise<{ port: number } | null> {
-    if (record.status === 'running') {
-      if (record.versionNo === publishedVersionNo) {
-        await this.sandbox.touch(projectId).catch(() => undefined);
-        return { port: record.port };
-      }
-      // 运行中但不是发布版本：重启到发布版本
-    }
-    const result = await this.sandbox.start(projectId, visitorId, publishedVersionNo);
-    return result.ok ? { port: result.port } : null;
-  }
-
 
   /** 进程启动时把上次未完成的 run 标记失败（不做跨进程续跑），并修正卡在 building 的项目 */
   async recover(): Promise<{ failedRuns: number }> {

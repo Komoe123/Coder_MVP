@@ -8,7 +8,6 @@ import * as prompts from '../src/engine/prompts.js';
 import { validateFiles } from '../src/engine/validators.js';
 import { createOpenAIProvider } from '../src/engine/openaiProvider.js';
 import { EngineError, type LLMProvider, type LLMRequest } from '../src/engine/types.js';
-import { PUBLISH_CSP, buildPublishedHtml } from '../src/lib/publishHtml.js';
 import { readModelHeaders, resolveActiveModel } from '../src/lib/modelResolver.js';
 import { makeByokTestConfig } from './testConfig.js';
 
@@ -245,25 +244,6 @@ describe('内置演示引擎跑通完整流水线', () => {
     expect(caught).toBeInstanceOf(EngineError);
     expect((caught as EngineError).code).toBe('MODEL_OUTPUT_INVALID');
     expect((caught as EngineError).message).toContain('截断');
-  });
-});
-
-describe('发布页 HTML 拼装', () => {
-  it('内联 CSS/JS、去掉外链引用、注入 appStore 运行时、内容里的 $ 不被当成替换模式', () => {
-    const files = {
-      'index.html':
-        '<!doctype html><html><head><link rel="stylesheet" href="styles.css" /></head><body><div id="app"></div><script src="app.js"></script></body></html>',
-      'styles.css': 'body { color: red; } /* $& $1 $$ */',
-      'app.js': 'window.__x = "a$&b"; console.log("ok");',
-    };
-    const out = buildPublishedHtml(files);
-    expect(out).not.toContain('href="styles.css"');
-    expect(out).not.toContain('src="app.js"');
-    expect(out).toContain('<style>');
-    expect(out).toContain('/* $& $1 $$ */');
-    expect(out).toContain('window.__x = "a$&b"');
-    expect(out).toContain('window.appStore');
-    expect(PUBLISH_CSP).toContain('sandbox allow-scripts');
   });
 });
 
