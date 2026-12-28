@@ -755,7 +755,7 @@ v0.9.3 起，平台**不再提供「发布到独立链接」能力**，相关实
 ### 14.3 已完成的运行验证
 
 - 本机 `pnpm typecheck`、`pnpm build`、`pnpm test`（61/61）通过。
-- 线上：三容器 healthy；`api` 以 uid 1000 运行；启动迁移自动执行（7 条，含 `app_sandboxes` 与删除 `git_pushes`）且重启不报错；优雅关闭日志正常；重启后数据留存。
+- 线上：三容器 healthy；`api` 以 uid 1000 运行；启动迁移自动执行（历史记录；当前已为 8 条，含 `app_sandboxes`、删除 `git_pushes` 与 `published_sites`）且重启不报错；优雅关闭日志正常；重启后数据留存。
 - 运维实跑：`install-ops.sh` 写入 `/etc/cron.d/atoms-ops`（cron active）；手动备份生成 `atoms-20261227-141604.sql.gz`（24K）；恢复演练成功；`healthcheck.sh` exit 0；日志无 Key 明文。
 - **沙箱线上验证（2026-12-27）**：安全组放行 `18100–20000`；`atoms-app-runtime:latest` 构建成功且镜像内 `express/pg` 可用；`/opt/atoms-sandbox` 属主 1000:1000；启动沙箱后台容器，公网 `GET http://<服务器IP>:18100/` 200、`/api/health` 200、`/admin` 200、`/admin.js` 200、`/api/auth/login` 200；未登录 `POST /api/data/items` 401；登录后 `POST /api/data/items` 201、`GET /api/data/items` 200 读到数据（UTF-8 中文正常）；测试容器/数据/schema 已清理。
 - 参数校验：`e2e-byok.mjs` 14/14；此前线上 T2 公网实测通过。

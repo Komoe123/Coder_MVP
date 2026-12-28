@@ -150,7 +150,7 @@ HTTPS（待域名）、**平台级**登录账号（生成物自带独立后台�
 │  │  │  ├─ lib/                    # config / sandbox / dockerClient / secretBox / modelResolver / access / rateLimit / session
 │  │  │  └─ db/                     # schema.ts / client.ts / migrate.ts / repos
 │  │  └─ test/                      # vitest 7 文件 60 用例
-│  ├─ web/                          # React SPA（5 个页面）
+│  ├─ web/                          # React SPA（4 个页面：Home / Projects / Workspace / Settings）
 │  │  ├─ Dockerfile                 # 多阶段：构建 web → caddy 镜像
 │  │  └─ src/
 │  │     ├─ app/pages/              # Home / Projects / Workspace / Settings

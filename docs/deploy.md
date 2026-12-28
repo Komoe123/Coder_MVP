@@ -173,7 +173,6 @@ docker tag atoms-mvp-api:latest atoms-mvp-api:prev && docker tag atoms-mvp-caddy
 | 应用内数据读写 500 / 表不存在 | 应用容器连不上库或 `search_path` 失效：确认 `atoms-apps` 网络中有 `postgres`（别名 `postgres`）；确认 `SANDBOX_NETWORK_INTERNAL=false`（internal 网络不支持端口发布）；`DATABASE_URL` 的 `options` 空格必须编码为 `%20`（代码已处理） |
 | 沙箱容器起不来（Docker socket 权限） | `docker compose logs api` 出现 `EACCES /var/run/docker.sock`：确认 `.env` 的 `DOCKER_SOCKET_GID` 等于 `stat -c %g /var/run/docker.sock`（按实际输出填写），并确认 compose 里 `group_add` 与 socket 挂载存在；`docker compose up -d` 重建 api |
 | 沙箱目录写不进去 / 挂载为空 | `/opt/atoms-sandbox` 需属主 `1000:1000`（`chown 1000:1000 /opt/atoms-sandbox`），且 compose 为同路径挂载 `${SANDBOX_HOST_PATH}:${SANDBOX_HOST_PATH}` |
-| Git 提交失败 | 设置页「测试连接」验证 Token；常见为 401 Token 无效、403 无建仓权限、仓库重名冲突、分支保护；`docker compose logs api` 有脱敏后的原因 |
 | 忘记访问码 / 要换访问码 | 改 `.env` 的 `TRIAL_ACCESS_CODE` → `docker compose up -d api`（访客需重新输入新码） |
 | 网站能打开但 SSH 22 连不上（TCP 能通、收不到 banner 或超时） | 多数是 `sshd` 异常或云厂商对 22 的临时限制：先稍等重试；持续不通时用云厂商控制台 **重启实例 / VNC 登录**，执行 `systemctl restart sshd`。重启后 `docker`（已 enabled）与 `restart: unless-stopped` 的容器会自动恢复，`/healthz` 应回到 200；若仍不通，检查安全组是否放行当前来源 IP 的 22 端口 |
 

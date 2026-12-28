@@ -3,7 +3,7 @@
 > AI 应用构建器（coder / 扣德儿）。
 > **v0.9.3（取消发布）**：发布功能（`/api/projects/:id/publish`、`/p/{slug}`、`published_sites` 表、工作台「发布 / 取消发布 / 查看发布页」按钮与 `Published.tsx` 页面）已整体下线；交付仅保留工作台沙箱独立端口预览、后台 CMS 登录、对话迭代 / 版本回滚与导出 ZIP。
 >
-> 文档导航：**架构与技术总览见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**（推荐先读） · 完整技术细节见 [`docs/technical-doc.md`](docs/technical-doc.md) · 部署运维见 [`docs/deploy.md`](docs/deploy.md) · 沙箱架构决策见 [`docs/adr-007-app-sandbox.md`](docs/adr-007-app-sandbox.md) · 产品方案与演进见 [`docs/atoms-mvp-plan.md`](docs/atoms-mvp-plan.md)。
+> 文档导航：**架构与技术总览见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**（推荐先读） · 完整技术细节见 [`docs/technical-doc.md`](docs/technical-doc.md) · 部署运维见 [`docs/deploy.md`](docs/deploy.md) · 沙箱架构决策见 [`docs/adr-007-app-sandbox.md`](docs/adr-007-app-sandbox.md) · 产品方案与演进见 [`docs/atoms-mvp-plan.md`](docs/atoms-mvp-plan.md)（历史方案文档，含已下线的 Git 推送 / 发布设计）。
 
 ---
 
@@ -24,7 +24,7 @@
 ```
 .
 ├─ apps/
-│  ├─ web/                 # React SPA（5 个页面）
+│  ├─ web/                 # React SPA（4 个页面：Home / Projects / Workspace / Settings）
 │  │  ├─ Dockerfile        # 多阶段：构建 web → caddy 镜像
 │  │  └─ src/
 │  │     ├─ app/pages/     # Home / Projects / Workspace / Settings
@@ -35,7 +35,7 @@
 │     ├─ Dockerfile        # 多阶段：构建 api → 运行镜像（非 root）
 │     ├─ docker-entrypoint.sh  # 先跑迁移，再起服务
 │     ├─ drizzle.config.ts
-│     ├─ drizzle/          # 迁移 SQL（版本化入库，共 7 条，含删除 git_pushes）
+│     ├─ drizzle/          # 迁移 SQL（版本化入库，共 8 条：0006 删 git_pushes，0007 删 published_sites）
 │     ├─ src/
 │     │  ├─ app.ts         # buildApp 工厂、错误处理、日志脱敏配置
 │     │  ├─ server.ts      # 入口：配置校验 → 建 DB → 恢复 → 沙箱自检 → 监听
@@ -163,6 +163,3 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 | `GET /api/projects/:id/sandbox` | 沙箱状态与预览地址（含仅本人可见的后台管理员口令） |
 | `POST /api/projects/:id/sandbox/start` · `stop` | 启动/重建沙箱（按当前版本）· 停止（保留数据） |
 | `POST /api/settings/byok/test` | BYOK 测试连接（`X-Byok-Base-Url / X-Byok-Model / X-Byok-Key` 头，不落库；仅做 https / IP / SSRF 与 DNS 解析校验，不限域名） |
-
-
-
