@@ -164,5 +164,5 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 | `POST /api/projects/:id/sandbox/start` · `stop` | 启动/重建沙箱（按当前版本）· 停止（保留数据） |
 | `POST /api/settings/byok/test` | BYOK 测试连接（`X-Byok-Base-Url / X-Byok-Model / X-Byok-Key` 头，不落库；仅做 https / IP / SSRF 与 DNS 解析校验，不限域名） |
 
-## 范围边界
+
 
