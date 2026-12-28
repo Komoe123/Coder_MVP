@@ -254,3 +254,32 @@ describe('项目 CRUD', () => {
     await app.close();
   });
 });
+
+describe('Git 推送功能已下线', () => {
+  it('旧 Git 接口不再注册：settings/git/test 与 projects/:id/git/push 均返回 404', async () => {
+    const { app } = await makeApp();
+    const gitTest = await app.inject({
+      method: 'POST',
+      url: '/api/settings/git/test',
+      headers: { 'x-git-account': 'someone', 'x-git-token': 'ghp_fake' },
+    });
+    expect(gitTest.statusCode).toBe(404);
+    expect(gitTest.json()).toMatchObject({ code: 'NOT_FOUND' });
+
+    const gitPush = await app.inject({
+      method: 'POST',
+      url: '/api/projects/00000000-0000-0000-0000-000000000000/git/push',
+      headers: { 'x-git-account': 'someone', 'x-git-token': 'ghp_fake' },
+      payload: {},
+    });
+    expect(gitPush.statusCode).toBe(404);
+    expect(gitPush.json()).toMatchObject({ code: 'NOT_FOUND' });
+    await app.close();
+  });
+
+  it('Git 相关错误码与配置项已从共享契约中移除', async () => {
+    const shared = await import('@atoms/shared');
+    expect(shared.ERROR_CODES.some((c) => c.startsWith('GIT_'))).toBe(false);
+    expect('gitTest' in shared.API_PATHS).toBe(false);
+  });
+});

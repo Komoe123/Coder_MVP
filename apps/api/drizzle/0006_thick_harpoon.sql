@@ -1,0 +1,1 @@
+DROP TABLE "git_pushes" CASCADE;

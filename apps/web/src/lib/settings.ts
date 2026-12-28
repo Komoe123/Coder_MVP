@@ -1,5 +1,3 @@
-import type { GitIntegrationConfig } from '@atoms/shared';
-
 /** 一条 BYOK 配置：Base URL + 模型 + API Key（Key 只存在浏览器本机） */
 export interface ByokEntry {
   id: string;
@@ -20,7 +18,8 @@ interface ByokStore {
 const BYOK_KEY = 'atoms.byok.v3';
 const BYOK_LEGACY_V2 = 'atoms.byok.v2';
 const BYOK_LEGACY_V1 = 'atoms.byok.v1';
-const GIT_KEY = 'atoms.git.v1';
+/** 旧版（已下线的 Git 集成）遗留的本机键：读取配置时顺手清理，避免旧 Token 留在浏览器里 */
+const GIT_LEGACY_KEY = 'atoms.git.v1';
 
 /** 旧版（下拉选服务商）的 providerId → 默认 Base URL，用于自动迁移本机已保存的配置 */
 const LEGACY_PROVIDER_BASE_URLS: Record<string, string> = {
@@ -284,40 +283,9 @@ export function hasByokConfig(): boolean {
   return readStore().entries.length > 0;
 }
 
-export function getGitConfig(): GitIntegrationConfig | null {
-  const raw = safeGet(GIT_KEY);
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<GitIntegrationConfig>;
-    if (parsed.platform === 'github' && typeof parsed.account === 'string' && typeof parsed.token === 'string' && parsed.token) {
-      return {
-        platform: 'github',
-        account: parsed.account,
-        token: parsed.token,
-        autoCommit: Boolean(parsed.autoCommit),
-        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
-      };
-    }
-  } catch {
-    /* ignore */
-  }
-  return null;
-}
-
-export function saveGitConfig(input: { account: string; token: string; autoCommit?: boolean }): GitIntegrationConfig {
-  const cfg: GitIntegrationConfig = {
-    platform: 'github',
-    account: input.account,
-    token: input.token,
-    autoCommit: Boolean(input.autoCommit),
-    updatedAt: new Date().toISOString(),
-  };
-  safeSet(GIT_KEY, JSON.stringify(cfg));
-  return cfg;
-}
-
-export function clearGitConfig(): void {
-  safeRemove(GIT_KEY);
+/** 清理旧版 Git 集成的本机残留（Token 等），页面初始化时调用一次 */
+export function clearLegacyGitConfig(): void {
+  safeRemove(GIT_LEGACY_KEY);
 }
 
 /** 界面只显示脱敏形式（前 3 后 4） */
@@ -352,14 +320,4 @@ export function buildModelHeaders(entryId?: string): Record<string, string> | nu
 
 export function buildByokTestHeaders(baseUrl: string, model: string, apiKey: string): Record<string, string> {
   return { 'X-Byok-Base-Url': normalizeBaseUrl(baseUrl), 'X-Byok-Model': model.trim(), 'X-Byok-Key': apiKey.trim() };
-}
-
-export function buildGitHeaders(cfg?: { platform?: string; account: string; token: string } | null): Record<string, string> | null {
-  const c = cfg ?? getGitConfig();
-  if (!c || !c.account || !c.token) return null;
-  return {
-    'X-Git-Platform': c.platform ?? 'github',
-    'X-Git-Account': c.account,
-    'X-Git-Token': c.token,
-  };
 }

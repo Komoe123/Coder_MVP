@@ -14,12 +14,6 @@ export const ERROR_CODES = [
   'VALIDATION_FAILED',
   'BUILD_CANCELLED',
   'PUBLISH_SLUG_CONFLICT',
-  'GIT_HOST_NOT_ALLOWED',
-  'GIT_AUTH_FAILED',
-  'GIT_REPO_CREATE_FAILED',
-  'GIT_REPO_NOT_FOUND',
-  'GIT_PUSH_REJECTED',
-  'GIT_UNREACHABLE',
   'NOT_FOUND',
   'INTERNAL',
 ] as const;
@@ -37,7 +31,6 @@ export const API_PATHS = {
   accessCode: '/api/access-code',
   projects: '/api/projects',
   byokTest: '/api/settings/byok/test',
-  gitTest: '/api/settings/git/test',
 } as const;
 
 export interface HealthResponse {
@@ -203,38 +196,4 @@ export interface ByokTestResponse {
   ok: true;
   modelCount: number;
   latencyMs: number;
-}
-
-export interface GitPushRequest {
-  repoName?: string;
-  branch?: string;
-  visibility?: 'private' | 'public';
-  message?: string;
-}
-
-export interface GitPushResult {
-  status: 'pushed' | 'unchanged';
-  platform: 'github';
-  account: string;
-  repoFullName: string;
-  repoUrl: string;
-  createdRepo: boolean;
-  branch: string;
-  commitSha: string | null;
-  versionNo: number;
-  pushedAt: string;
-}
-
-export interface GitTestResponse {
-  ok: true;
-  login: string;
-  name: string | null;
-}
-
-export interface GitIntegrationConfig {
-  platform: 'github';
-  account: string;
-  token: string;
-  autoCommit?: boolean;
-  updatedAt: string;
 }

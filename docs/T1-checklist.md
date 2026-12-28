@@ -1,7 +1,7 @@
 # T1 交付清单 · 工程骨架 + 一键本地环境（已落地）
 
 > 对应方案：`docs/atoms-mvp-plan.md` v0.5 → §12 M0 → **T1**
-> 状态：**代码已交付并本地验证**，已提交 Git（`7fde37c`）；Docker 相关（compose / Caddyfile / Dockerfile）因本机无 Docker，需你在有 Docker 的机器上跑一遍 §3 验收。
+> 状态：**T1 历史交付清单**（后续 T12 Git 推送已在 v0.9.2 下线，本文中关于 `git_mcp` / `GIT_*` 的条目为历史记录）；代码已提交 Git（`7fde37c`）。
 > 本地按你要求**先用纯 HTTP**（`http://localhost:8080`），HTTPS 留到 T11 上线时开。
 
 ---

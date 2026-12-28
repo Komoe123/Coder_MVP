@@ -19,9 +19,6 @@ RUN pnpm --filter @atoms/shared build && pnpm --filter @atoms/api build
 FROM node:22-alpine AS runtime
 ENV NODE_ENV=production
 
-# git：T12「源码提交到 Git」依赖它；T1 只预装、不调用
-RUN apk add --no-cache git
-
 WORKDIR /repo
 COPY --from=build /repo /repo
 RUN chmod +x apps/api/docker-entrypoint.sh && chown -R node:node /repo

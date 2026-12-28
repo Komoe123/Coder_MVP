@@ -1,6 +1,7 @@
-# Atoms 式 AI 应用构建器 · MVP 方案（v0.7 · 自建云服务器 · 无登录 · 仅自带 Key·可多 Key 切换 · 内置 Git MCP）
+# Atoms 式 AI 应用构建器 · MVP 方案（v0.7 · 自建云服务器 · 无登录 · 仅自带 Key·可多 Key 切换）
 
-> 对标站点：https://atoms.dev/ ｜ 方案：秦筑 ｜ 日期：2026-12-27 ｜ 状态：M0 已上线客户试用服务器（T1–T12 已实现，模型接入按 v0.7 改为纯 BYOK）
+> 对标站点：https://atoms.dev/ ｜ 方案：秦筑 ｜ 日期：2026-12-27 ｜ 状态：M0 已上线客户试用服务器（T1–T18 已实现，模型接入按 v0.7 改为纯 BYOK）
+> **v0.9.2 变更（取消 Git 推送）**：产品不再提供「提交源码到 Git」能力——内置 `git_mcp`、`routes/git.ts`、`/api/settings/git/test`、`/api/projects/:id/git/push`、`git_pushes` 表（迁移 0006 删除）、`GIT_*` 环境变量与前端 Git 集成（设置页卡片 / 工作台按钮 / 自动提交开关）全部下线；下文 §5.5、§8 与 M0-T12 中关于 Git 提交的设计为历史记录，已不再实现。
 > 标注约定：`[假设]` 未确认的前提；`[估算]` 未实测的数字，已写出估算依据。
 > v0.7 变更（相对 v0.6）：**取消平台额度 / 平台模型 / 每日次数与全局熔断**，MVP 只保留「用户自带 API Key（BYOK）」一条模型通路且**强制必填**；用户可在设置页配置**多份** BYOK 配置（不同服务商 / 不同 Key / 不同模型），在工作台随时切换当前使用哪一份；新增错误码 `API_KEY_REQUIRED`，删除 `QUOTA_EXCEEDED` / `QUOTA_GLOBAL_EXCEEDED`；环境变量删除 `PLATFORM_*` 与 `PLATFORM_DAILY_BUILD_CAP` / `VISITOR_DAILY_*`，`BYOK_ALLOWED_HOSTS` 改为启动必填并给出多家预设。平台自身不再持有任何大模型 Key，模型费用完全由用户服务商账户承担。
 > v0.6 变更：「提交源码到 Git」升级为**平台默认内置 Git MCP（`git_mcp`）** —— 用户只需在设置里填「平台 + 账户 + Token」，仓库由 `git_mcp` 自动创建（默认私有，`atoms-<slug>`）或复用，再 commit + push；不再要求用户填仓库地址与分支（可改的都是高级选项）。

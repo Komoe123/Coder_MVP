@@ -1,5 +1,4 @@
 import {
-  boolean,
   index,
   integer,
   jsonb,
@@ -179,33 +178,4 @@ export const appSandboxes = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex('app_sandboxes_port_uq').on(t.port), index('app_sandboxes_status_idx').on(t.status)],
-);
-
-/** Git 推送记录（T12）：不存 Token，只记平台 / 账户 / 仓库全名等元信息 */
-export const gitPushes = pgTable(
-  'git_pushes',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    projectId: uuid('project_id')
-      .notNull()
-      .references(() => projects.id, { onDelete: 'cascade' }),
-    visitorId: uuid('visitor_id')
-      .notNull()
-      .references(() => visitors.id, { onDelete: 'cascade' }),
-    versionNo: integer('version_no').notNull(),
-    platform: text('platform').notNull(),
-    account: text('account').notNull(),
-    repoFullName: text('repo_full_name').notNull(),
-    repoUrl: text('repo_url').notNull(),
-    branch: text('branch').notNull(),
-    commitSha: text('commit_sha'),
-    createdRepo: boolean('created_repo').notNull().default(false),
-    status: text('status').notNull(),
-    errorCode: text('error_code'),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    index('git_pushes_project_created_idx').on(t.projectId, t.createdAt),
-    index('git_pushes_visitor_created_idx').on(t.visitorId, t.createdAt),
-  ],
 );

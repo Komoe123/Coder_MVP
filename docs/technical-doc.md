@@ -1,6 +1,6 @@
 # Atoms MVP · 完整技术文档
 
-> 版本：v0.9.1（含 ADR-007 全栈与沙箱落地；v0.9 移除 BYOK Base URL 域名白名单，任意公网 https 接口可配置；v0.9.1 输入/输出均不设 token 与字数上限） · 应用版本号 `0.1.0`
+> 版本：v0.9.2（在 v0.9.1 基础上取消 Git 推送能力：移除内置 `git_mcp`、Git 路由/测试接口、`git_pushes` 表与前端 Git 集成；v0.9.1 含 ADR-007 全栈与沙箱落地；v0.9 移除 BYOK Base URL 域名白名单，任意公网 https 接口可配置；v0.9.1 输入/输出均不设 token 与字数上限） · 应用版本号 `0.1.0`
 > 适用对象：接手维护 / 二次开发的工程师、部署与运维负责人
 > 相关文档：`docs/adr-007-app-sandbox.md`（全栈沙箱架构决策）、`docs/atoms-mvp-plan.md`（产品与方案演进，含 ADR）、`docs/deploy.md`（部署运维手册）、`README.md`（快速开始）
 
@@ -10,7 +10,7 @@
 
 ### 1.1 一句话定位
 
-参考 [atoms.dev](https://atoms.dev/) 的「AI 应用构建器」最小可用版本（M0 MVP）：用户用一句话描述想法，平台内的 AI 团队依次产出**产品方案 → 架构计划 → 七文件全栈应用（前台 `public/*` + 独立后台 `public/admin.*` + Node/Express `server.js` + Postgres `db/schema.sql`）→ 静态校验 + 真实启动探活（失败带日志回修）**，最终交付一个**真正运行在独立 Docker 容器 + 独立端口 + 独立数据库 schema** 的全栈 Web 应用，支持**独立端口真实预览、后台 CMS 独立登录、对话迭代、版本回滚、一键发布、导出 ZIP、提交源码到 Git**。
+参考 [atoms.dev](https://atoms.dev/) 的「AI 应用构建器」最小可用版本（M0 MVP）：用户用一句话描述想法，平台内的 AI 团队依次产出**产品方案 → 架构计划 → 七文件全栈应用（前台 `public/*` + 独立后台 `public/admin.*` + Node/Express `server.js` + Postgres `db/schema.sql`）→ 静态校验 + 真实启动探活（失败带日志回修）**，最终交付一个**真正运行在独立 Docker 容器 + 独立端口 + 独立数据库 schema** 的全栈 Web 应用，支持**独立端口真实预览、后台 CMS 独立登录、对话迭代、版本回滚、一键发布、导出 ZIP**（v0.9.2 起不再提供 Git 推送）。
 
 ### 1.2 关键产品约束（已固化在代码中）
 
@@ -20,11 +20,10 @@
 | **无平台额度、纯 BYOK** | 平台不持有任何大模型 Key、不计费；用户必须在设置页填写自己的 **Base URL + 模型名 + API Key** 才能生成 |
 | **可配置多份模型 Key** | 浏览器 `localStorage`（`atoms.byok.v3`）保存多条配置，工作台顶部可随时切换当前配置 |
 | **模型服务地址手填** | 设置页没有服务商下拉框，用户直接填 OpenAI 兼容 Base URL；不设域名白名单，任意公网 https 接口均可，服务端仍用 https / 非 IP / DNS 解析 / 禁重定向做 SSRF 防护 |
-| **源码可提交 Git** | 内置 `git_mcp`（`git_whoami / git_ensure_repo / git_commit_files / git_push`），用户只填账户 + Token，仓库自动创建/复用 |
-| **生成物为全栈多文件应用** | 固定七文件：`public/index.html`、`public/styles.css`、`public/app.js`、`public/admin.html`、`public/admin.js`、`server.js`、`db/schema.sql`（另可导出/提交 README）；每应用独立容器 + 独立端口 + 独立 Postgres schema |
+| **生成物为全栈多文件应用** | 固定七文件：`public/index.html`、`public/styles.css`、`public/app.js`、`public/admin.html`、`public/admin.js`、`server.js`、`db/schema.sql`（导出 ZIP 时附 README）；每应用独立容器 + 独立端口 + 独立 Postgres schema |
 | **每应用独立运行时沙箱** | 平台经 `/var/run/docker.sock` 为每个项目拉起 `atoms-app-runtime:latest` 容器（非 root 1000:1000、只读根、限 256MB/0.5CPU/128 pids、CapDrop ALL），独立宿主端口 `18100+`，独立 schema `app_<16位hex>` |
 | **后台 CMS 独立登录** | 平台为每应用随机生成管理员口令 `ADMIN_PASSWORD` 与会话密钥 `SESSION_SECRET` 注入容器环境变量（AES-256-GCM 封装存 `app_sandboxes`，不写源码/不进 prompt），生成物 `/api/auth/login` 校验后下发 HttpOnly cookie `atoms_admin` |
-| **密钥不落地** | BYOK Key 与 Git Token 仅存浏览器，随单次请求经请求头进服务端内存，不写库、不写文件、不进日志、不进 prompt / 导出包 / 发布快照 |
+| **密钥不落地** | BYOK Key 仅存浏览器，随单次请求经请求头进服务端内存，不写库、不写文件、不进日志、不进 prompt / 导出包 / 发布快照（v0.9.2 起无 Git Token） |
 | **当前仅 HTTP** | 上线时用纯 HTTP（`http://<服务器IP>`）验证功能；拿到域名后按 `docs/deploy.md` §7 启用 Caddy 自动 HTTPS |
 
 ### 1.3 功能清单
@@ -33,7 +32,6 @@
 - **工作台**：左侧 AI 团队阶段流（方案 / 架构 / 编码 / 审查 / 迭代）实时 token 增量；右侧「预览 / 代码 / 历史」三页签；预览为指向沙箱独立端口的 `iframe src`；桌面/手机两种预览视口；显示后台入口 `/admin` 与管理员口令（可显示/复制）。
 - **迭代与版本**：自然语言迭代生成新版本快照；历史列表可回滚（回滚本身生成一个新版本号，不删除旧版本）；每次成功生成/迭代后自动重建沙箱到最新版本。
 - **发布与导出**：发布后 `/p/{slug}` 记录发布版本并**指向运行中的沙箱**（沙箱在跑则 302 到独立端口；已空闲回收则返回休眠说明页）；取消发布回收容器；前端 JSZip 导出七文件 + 全栈 README。
-- **Git 集成**：可测试连接、可手动推送、可开启「生成成功后自动提交」；推送七文件 + 生成的全栈 README。
 - **运维**：`/healthz` 探活、每日备份、恢复演练脚本、cron 定时任务、健康检查脚本、沙箱空闲回收（`SANDBOX_IDLE_MINUTES`）与引擎自检。
 - **准入与限流**：可选试用访问码 `TRIAL_ACCESS_CODE`；每 IP 每小时生成次数限制；同访客并发 1、全局并发 3。
 
@@ -64,10 +62,10 @@ HTTPS（待域名）、**平台级**登录账号（生成物自带独立后台�
  │             → RunService.recover() → enginePing / joinPlatform  │
  │             → buildApp() → listen :3000；定时 idleCleanup       │
  │  ├─ 路由层 routes/*        （会话 / 项目 / 运行 / 版本 / 发布 /     │
- │  │                          设置 / Git / 健康 / 沙箱）             │
+ │  │                          设置 / 健康 / 沙箱）                   │
  │  ├─ 领域层 jobs/runService  （调度队列、状态机、事件日志、SSE 广播） │
  │  ├─ 引擎层 engine/*        （spec/plan/七文件编码/iterate/repair）  │
- │  ├─ 适配层 lib/* + mcp/git  （BYOK 解析、限流、访问码、脱敏、git_mcp、│
+ │  ├─ 适配层 lib/*           （BYOK 解析、限流、访问码、脱敏、        │
  │  │                          dockerClient、sandbox、secretBox）     │
  │  └─ 数据层 db/* + repos/*  （Drizzle ORM schema、迁移、仓储）      │
  └──────┬──────────────────┬───────────────────┬─────────────────┘
@@ -98,8 +96,8 @@ HTTPS（待域名）、**平台级**登录账号（生成物自带独立后台�
 | 后端 | Fastify 5、`@fastify/cookie` 11、zod 4、Drizzle ORM 0.45、`pg` 8 | ESM（`"type": "module"`），TypeScript 编译到 `dist/` |
 | 数据库 | PostgreSQL 16（`postgres:16-alpine`） | 迁移由 `drizzle-orm` migrator 执行，SQL 版本化入库；另为每个生成应用建独立 schema `app_<16hex>` |
 | 反向代理 | Caddy 2（`caddy:2-alpine`） | 关闭 `admin` 与 `auto_https`，纯 HTTP |
-| 测试 | Vitest 5 | 54 个单测（含内置 `MockProvider` 跑通流水线、Docker 沙箱编排） |
-| 运行时依赖 | 部署镜像 `node:22-alpine` + `git` | Git 推送依赖容器内 `git` CLI |
+| 测试 | Vitest 5 | 单测（含内置 `MockProvider` 跑通流水线、Docker 沙箱编排、Git 下线回归） |
+| 运行时依赖 | 部署镜像 `node:22-alpine` | 不再安装 `git`（Git 推送已下线） |
 | 生成物运行时 | `atoms-app-runtime:latest`（`apps/app-runtime/Dockerfile`） | `node:20-alpine` + 全局 `express@4`、`pg@8`，`USER 1000:1000`，`EXPOSE 3000` |
 | 沙箱编排 | Docker Engine API（`/var/run/docker.sock`） | api 容器挂载 socket 并 `group_add` 宿主 docker gid |
 
@@ -109,10 +107,10 @@ HTTPS（待域名）、**平台级**登录账号（生成物自带独立后台�
 .
 ├─ apps/
 │  ├─ api/                              # @atoms/api · Fastify 后端
-│  │  ├─ Dockerfile                     # 多阶段：build → runtime（USER node，预装 git）
+│  │  ├─ Dockerfile                     # 多阶段：build → runtime（USER node）
 │  │  ├─ docker-entrypoint.sh           # 先 node dist/db/migrate.js，再 exec node dist/server.js
 │  │  ├─ drizzle.config.ts
-│  │  ├─ drizzle/                       # 6 条迁移 SQL + meta/_journal.json
+│  │  ├─ drizzle/                       # 7 条迁移 SQL + meta/_journal.json（0006 删除 git_pushes）
 │  │  ├─ src/
 │  │  │  ├─ server.ts                   # 进程入口：配置、DB、恢复、沙箱自检、监听、优雅关闭
 │  │  │  ├─ app.ts                      # buildApp 工厂、日志脱敏、访客钩子、错误处理、路由注册
@@ -131,7 +129,7 @@ HTTPS（待域名）、**平台级**登录账号（生成物自带独立后台�
 │  │  │  │  └─ sandbox.ts               # SandboxService：端口分配、schema 建表、容器编排、探活、
 │  │  │  │                              #   空闲回收、joinPlatformNetwork
 │  │  │  ├─ routes/                     # health / session / projects / runs / versions /
-│  │  │  │                              # publish / settings / git / sandbox
+│  │  │  │                              # publish / settings / sandbox
 │  │  │  ├─ jobs/runService.ts          # 生成运行服务：调度、状态机、事件、广播、恢复、启动沙箱回修
 │  │  │  ├─ engine/
 │  │  │  │  ├─ types.ts                 # LLMProvider / LLMRequest / EngineError / EngineStage
@@ -140,8 +138,6 @@ HTTPS（待域名）、**平台级**登录账号（生成物自带独立后台�
 │  │  │  │  ├─ validators.ts            # 七文件静态校验规则
 │  │  │  │  ├─ openaiProvider.ts        # OpenAI 兼容流式客户端
 │  │  │  │  └─ mockProvider.ts          # 离线演示/测试替身（含全栈七文件 canonical 生成）
-│  │  │  ├─ mcp/git/index.ts            # git_mcp 工具实现（进程内调用）
-│  │  │  ├─ mcp/git/stdio.ts            # git_mcp 的 MCP JSON-RPC over stdio 入口
 │  │  │  ├─ repos/                      # visitors / projects 仓储 + 内存实现（测试用）
 │  │  │  └─ db/                         # client.ts（连接池）、schema.ts、migrate.ts
 │  │  └─ test/                          # vitest：config / byokBaseUrl / engine / health / projects /
@@ -157,7 +153,7 @@ HTTPS（待域名）、**平台级**登录账号（生成物自带独立后台�
 │        ├─ app/pages/                  # Home / Projects / Workspace / Settings / Published
 │        └─ lib/
 │           ├─ api.ts                   # 全部接口的 fetch 封装 + 错误模型 + 访问码重试 + 沙箱接口
-│           ├─ settings.ts              # atoms.byok.v3 多模型配置、git 配置、请求头构造
+│           ├─ settings.ts              # atoms.byok.v3 多模型配置、请求头构造（并清理旧 atoms.git.v1）
 │           └─ preview.ts               # 兼容旧静态预览 + 七文件 ZIP 下载
 ├─ packages/shared/                     # @atoms/shared：错误码、APP_FILES、DTO、事件类型、SandboxInfo
 ├─ scripts/
@@ -181,8 +177,7 @@ routes ──▶ jobs/runService ──▶ engine/pipeline ──▶ engine/open
   │              │        └──▶ lib/secretBox（AES-256-GCM）
   │              └──▶ db/schema       └──▶ engine/validators
   ├──▶ lib/{config, errors, session, access, rateLimit, modelResolver, publishHtml, secretBox}
-  ├──▶ repos/*（projects / visitors）
-  └──▶ mcp/git/*
+  └──▶ repos/*（projects / visitors）
 apps/web ──▶ packages/shared（类型与常量）──▶ apps/api（同一份契约）
 ```
 
@@ -252,7 +247,7 @@ T1 的占位表 `t1_bootstrap` 已由迁移 `0002` 删除。业务表均为 `uui
 | `generation_runs` | 一次生成/迭代运行 | `project_id`, `visitor_id`, `kind`(initial/iterate), `status`(queued/running/awaiting_confirm/succeeded/failed/cancelled), `key_source`(默认 `byok`), `provider`(模型接口主机，非 Key), `model`, `prompt_tokens`, `completion_tokens`, `duration_ms`, `error_code`, `spec`, `plan`, `instruction`, `created_at`, `started_at`, `finished_at` | `(visitor_id, created_at)`、`created_at`、`(project_id, created_at)`、`(status, created_at)` |
 | `run_events` | 运行事件日志（SSE 回放） | `run_id`→generation_runs(cascade), `seq`, `type`, `payload`(jsonb), `created_at` | 主键 `(run_id, seq)`，`seq` 在单 run 内自增 |
 | `published_sites` | 发布快照（与版本解耦） | `slug`(PK), `project_id`, `visitor_id`, `version_no`, `title`, `files`(jsonb), `published_at` | 重新发布覆盖本行，取消发布删除本行 |
-| `git_pushes` | Git 推送记录 | `project_id`, `visitor_id`, `version_no`, `platform`, `account`, `repo_full_name`, `repo_url`, `branch`, `commit_sha`, `created_repo`, `status`(pushed/unchanged/failed), `error_code`, `created_at` | `(project_id, created_at)`、`(visitor_id, created_at)`；**不存 Token** |
+| ~~`git_pushes`~~ | v0.9.2 已删除（迁移 0006 `DROP TABLE`）；历史上记录 Git 推送元信息，不存 Token | — | — |
 | `app_sandboxes`（T14 新增） | 每应用沙箱记录 | `project_id`(PK,FK→projects cascade), `visitor_id`(FK→visitors cascade), `container_name`, `port`(unique), `schema_name`, `status`(none/stopped/starting/running/error), `version_no`, `admin_password_enc`, `session_secret_enc`, `last_error`, `last_access_at`, `created_at`, `updated_at` | 唯一索引 `app_sandboxes_port_uq(port)`、`app_sandboxes_status_idx(status)`；**管理员口令与会话密钥仅存 AES-256-GCM 密文** |
 
 ### 4.2 关系图（逻辑）
@@ -263,7 +258,6 @@ visitors 1──n projects 1──n project_versions
                   ├──1──n generation_runs 1──n run_events
                   ├──1──n project_messages（预留，当前未用）
                   ├──0..1 published_sites（slug 唯一，随项目删除级联）
-                  ├──1──n git_pushes
                   └──0..1 app_sandboxes（project_id 为主键，随项目删除级联）
 ```
 
@@ -278,7 +272,7 @@ visitors 1──n projects 1──n project_versions
 | 0000 | `0000_next_riptide.sql` | 初始化：`t1_bootstrap` 占位表 |
 | 0001 | `0001_striped_wraith.sql` | 创建 7 张业务表 + 索引 + 外键，删除 `t1_bootstrap` |
 | 0002 | `0002_drop_t1_bootstrap.sql` | 手工补充：确保 `t1_bootstrap` 被删除（早期 drizzle-kit 对「删表」会询问重命名，故先保留定义再手工补一条） |
-| 0003 | `0003_jittery_mach_iv.sql` | 新建 `git_pushes`；`generation_runs` 增加 `spec / plan / instruction` |
+| 0003 | `0003_jittery_mach_iv.sql` | 新建 `git_pushes`（v0.9.2 起由 0006 删除）；`generation_runs` 增加 `spec / plan / instruction` |
 | 0004 | `0004_perfect_darkstar.sql` | `generation_runs.key_source` 默认值改为 `'byok'` |
 | 0005 | `0005_sad_gorilla_man.sql` | 新建 `app_sandboxes` 表与索引（T14 沙箱） |
 
@@ -306,7 +300,7 @@ visitors 1──n projects 1──n project_versions
    - `HttpError` → `{ code, message }` + 对应状态码，并 `warn` 日志（只记 `code/statusCode` 与 message）。
    - 其它异常 → 若 `statusCode` 在 4xx 则返回 `{ code: NOT_FOUND|VALIDATION_FAILED, message }`；否则 500 `{ code: 'INTERNAL', message: '服务内部错误，请稍后重试' }`（原始错误只进 `error` 日志，不回显给客户端）。
    - `setNotFoundHandler` → 404 `{ code: 'NOT_FOUND', message: '资源不存在' }`。
-6. **路由注册**：`health`、`session`、`projects` 始终注册；`runs / versions / publish / publicSite / settings / git / sandbox` 仅在传入 `runService` 时注册（纯单测可不传）。
+6. **路由注册**：`health`、`session`、`projects` 始终注册；`runs / versions / publish / publicSite / settings / sandbox` 仅在传入 `runService` 时注册（纯单测可不传）。
 
 ### 5.2 模块与路由总览
 
@@ -318,8 +312,7 @@ visitors 1──n projects 1──n project_versions
 | `routes/runs.ts` | `POST /api/access-code`、`POST /api/projects/:id/spec`、`POST /api/projects/:id/iterate`、`POST /api/runs/:id/{confirm,cancel}`、`GET /api/runs/:id`、`GET /api/projects/:id/runs/latest`、`GET /api/runs/:id/events`（SSE） | `RunService`、`config` |
 | `routes/versions.ts` | `GET /api/projects/:id/versions`、`GET .../versions/current`、`POST /api/projects/:id/rollback` | `DbHandle` |
 | `routes/publish.ts` | `POST/DELETE /api/projects/:id/publish`、`GET /p/:slug`（公开，302 到沙箱或休眠页） | `DbHandle`、`RunService`、`config` |
-| `routes/settings.ts` | `POST /api/settings/byok/test`、`POST /api/settings/git/test` | `config` |
-| `routes/git.ts` | `POST /api/projects/:id/git/push` | `DbHandle`、`config` |
+| `routes/settings.ts` | `POST /api/settings/byok/test` | `config` |
 | `routes/sandbox.ts`（T14/T15） | `GET /api/projects/:id/sandbox`、`POST /api/projects/:id/sandbox/start`、`POST /api/projects/:id/sandbox/stop` | `RunService`、`config` |
 
 #### 5.2.1 接口明细（请求 / 响应）
@@ -345,8 +338,6 @@ visitors 1──n projects 1──n project_versions
 - **`POST /api/projects/:id/sandbox/start`**：要求 `currentVersion ≥ 1` 且 `SANDBOX_ENABLED=true`；按当前版本启动/重建容器，返回 `{ ok, error, sandbox }`。
 - **`POST /api/projects/:id/sandbox/stop`**：停止容器（保留文件与数据），返回 `{ ok, sandbox }`。
 - **`POST /api/settings/byok/test`**：限流 20 次 / 10 分钟 / IP；解析 `X-Byok-*` 头并校验 → DNS 检查 → 调 `GET {baseUrl}/models` → 200 `{ ok:true, modelCount, latencyMs }`；`EngineError` 映射：`PROVIDER_UNREACHABLE` → 502，其余（401/429/402/404 等）→ 400，错误码原样返回。
-- **`POST /api/settings/git/test`**：限流同上；读 `X-Git-Account / X-Git-Token / X-Git-Platform` → `resolveGitPlatform` → `gitWhoami` → `{ ok:true, login, name }`。
-- **`POST /api/projects/:id/git/push`**：body 可含 `repoName / branch / visibility / message`（zod 校验，仓库名 `[A-Za-z0-9._-]+` ≤80，分支 `[A-Za-z0-9._/-]+` ≤80）；流程见 §8。
 - **`GET /api/projects/:id/versions`** 等全部需登录态（访客 Cookie）的接口在 `requireVisitorId()` 缺失时返回 404。
 
 ### 5.3 访问前置校验 `precheckRun`（runs.ts）
@@ -372,7 +363,7 @@ visitors 1──n projects 1──n project_versions
 |---|---|---|
 | 生成运行 | `runs.ts`（`runLimiter`） | 每 IP 每小时 `IP_HOURLY_RATE_LIMIT` 次（`spec` 与 `iterate` 共用） |
 | 访问码提交 | `runs.ts`（`accessLimiter`） | 每 IP 10 次 / 10 分钟 |
-| BYOK / Git 测试连接 | `settings.ts` | 每 IP 20 次 / 10 分钟 |
+| BYOK 测试连接 | `settings.ts` | 每 IP 20 次 / 10 分钟 |
 
 > 进程重启后限流计数清零；多副本部署时需换外部存储（当前单实例假设）。
 
@@ -590,46 +581,18 @@ type BuildEvent =
 
 ---
 
-## 8. Git 集成（内置 `git_mcp`）
+## 8. Git 推送（已下线）
 
-### 8.1 工具与入口
+v0.9.2 起，平台**不再提供「提交到 Git」能力**，相关实现已整体移除：
 
-`apps/api/src/mcp/git/index.ts` 导出四个工具级函数（供 `routes/git.ts` 与 `routes/settings.ts` 进程内调用）：
+- 删除 `apps/api/src/routes/git.ts`（`POST /api/projects/:id/git/push`）、`apps/api/src/mcp/git/`（内置 `git_mcp` 与 stdio 入口）、`routes/settings.ts` 中的 `POST /api/settings/git/test`。
+- 删除 `GIT_ALLOWED_HOSTS / GIT_REPO_PREFIX / GIT_DEFAULT_VISIBILITY / GIT_COMMIT_AUTHOR` 配置项（旧 `.env` 中若仍有 `GIT_*` 变量会被 zod 忽略，不影响启动）。
+- 删除 `git_pushes` 表与 `GIT_*` 错误码；迁移 `0006_thick_harpoon.sql` 执行 `DROP TABLE "git_pushes" CASCADE`。
+- 运行镜像不再安装 `git`（`apps/api/Dockerfile`）。
+- 前端移除设置页「Git 集成」卡片、工作台「提交到 Git」按钮与「生成成功后自动提交」开关；页面加载时会清理浏览器中遗留的 `atoms.git.v1` 本机配置（旧 Token 不残留）。
+- 旧接口现在返回 `404 NOT_FOUND`；交付渠道为沙箱预览、发布 `/p/{slug}` 与导出 ZIP。
 
-| 函数 | 作用 |
-|---|---|
-| `gitWhoami(info, token)` | `GET https://api.github.com/user` 校验 Token，返回 `{ login, name }`；401/403 → 400 `GIT_AUTH_FAILED` |
-| `gitEnsureRepo(info, creds, repoName, visibility)` | 先 `GET /repos/{account}/{repoName}`；200 复用（`created:false`）；404 则由 `POST /user/repos`（个人）或 `POST /orgs/{account}/repos`（`who.login` 与 account 不同视为组织）自动创建（`auto_init:false`，`private` 由 visibility 决定），422 → 仓库名被占用，403 → `GIT_REPO_CREATE_FAILED`（提示 Token 权限） |
-| `gitCommitAndPush(opts)` | 见下 |
-| `resolveGitPlatform(platform, allowedHosts)` | 目前仅 `github`（`github.com`）；不在 `GIT_ALLOWED_HOSTS` 内 → 400 `GIT_HOST_NOT_ALLOWED` |
-
-**MCP stdio 入口** `mcp/git/stdio.ts`：`node dist/mcp/git/stdio.js`，支持 JSON-RPC 2.0 的 `initialize / tools/list / tools/call`（`git_whoami / git_ensure_repo / git_commit_push`），供其它 Agent 以标准 MCP Server 方式复用同一套逻辑。
-
-### 8.2 推送流程 `gitCommitAndPush`
-
-1. `mkdtemp(tmpdir()/atoms-git-*)` 创建临时目录；`authConfigEnv(token)` 生成环境变量：`GIT_CONFIG_COUNT=1`、`GIT_CONFIG_KEY_0=http.extraHeader`、`GIT_CONFIG_VALUE_0=Authorization: Basic base64(x-access-token:<token>)`——**Token 只经子进程环境变量传递**，不出现在命令行参数、不写入 `.git/config`、不放入 remote URL。
-2. `git init -q` → `git symbolic-ref HEAD refs/heads/<branch>` → `git remote add origin https://github.com/<fullName>.git`。
-3. `git fetch --depth=1 origin <branch>`：失败时判断 stderr 是否为「空仓 / 分支不存在」（`couldn't find remote ref|not found|does not exist|no such remote|empty repository`）→ 视为全新仓库；其它失败按 `mapGitFailure` 归类。
-4. 有远端内容则 `git checkout -q -B <branch> FETCH_HEAD`（在既有内容上增量更新，**不删除仓库里其它文件**）。
-5. 写入白名单文件（`public/index.html`、`public/styles.css`、`public/app.js`、`public/admin.html`、`public/admin.js`、`server.js`、`db/schema.sql`、`README.md`）→ `git add -- <files>`。
-6. `git diff --cached --quiet`：无变更且远端已有分支 → 返回 `{ status:'unchanged', commitSha:null }`。
-7. `git -c user.name=... -c user.email=... commit -q -m <message>` → `git push -q origin HEAD:refs/heads/<branch>` → `git rev-parse --short HEAD` 得短 SHA。
-8. `finally` 中删除临时目录。
-9. 子进程统一配置：`GIT_TERMINAL_PROMPT=0`、`GIT_ASKPASS=/bin/echo`、超时 30s、`maxBuffer` 8MB；错误 stderr 先经 `redactSecrets(stderr, [token])`（同时屏蔽 token 明文与 `base64(x-access-token:token)`）再分类，原始 stderr 不返回给客户端。
-
-**失败归类** `mapGitFailure`：超时 → 504 `GIT_UNREACHABLE`；认证类 → 400 `GIT_AUTH_FAILED`；404 → `GIT_REPO_NOT_FOUND`；non-fast-forward / protected branch → 409 `GIT_PUSH_REJECTED`；其它 → 502 `GIT_UNREACHABLE`。
-
-### 8.3 路由与落库
-
-- 认证信息来源：请求头 `X-Git-Platform`（默认按 `github` 解析）、`X-Git-Account`、`X-Git-Token`；缺失账户 / Token → 400 `VALIDATION_FAILED`。
-- 项目归属校验失败 404；`currentVersion < 1` → 400。
-- 仓库名默认 `${GIT_REPO_PREFIX}${project.slug ?? project.id.slice(0,8)}`（默认前缀 `atoms-`）；分支默认 `main`；可见性默认 `GIT_DEFAULT_VISIBILITY`（`private`）。
-- commit message：首行 `message` 或 `v{versionNo}: {changeSummary}`（压缩空白、截断 72 字符），正文附 `Generated by Atoms Builder · v{n} · <ISO 时间>`。
-- 作者：`who.name ?? who.login` 与 `<login>@users.noreply.github.com`。
-- `README.md` 自动生成（全栈运行说明：标题、版本与生成时间、`npm install express pg`、`psql -f db/schema.sql`、设置 `ADMIN_PASSWORD`/`SESSION_SECRET`、启动 `node server.js`、访问 `/` 与 `/admin`、文件说明表，不含任何密钥）。
-- 无论成功失败都向 `git_pushes` 写一条记录（`status = pushed|unchanged|failed`，失败记 `errorCode`，`commitSha=null`）；失败写记录用 `.catch(() => undefined)` 保证不掩盖原错误。
-- 返回 `GitPushResult { status, platform:'github', account, repoFullName, repoUrl, createdRepo, branch, commitSha, versionNo, pushedAt }`。
-- 前端 `Workspace.tsx`：`handleGitPush` 手动触发；`useEffect` 监听生成成功且 `getGitConfig()?.autoCommit` 为真时自动调用 `api.gitPush`，失败只设置提示文案不阻塞生成。
+> 历史实现（v0.9.1 及更早提交）见 git 历史中 `apps/api/src/mcp/git/` 与 `docs/atoms-mvp-plan.md` §5.5。
 
 ---
 
@@ -641,14 +604,14 @@ type BuildEvent =
 |---|---|---|
 | `/` | `Home.tsx` | 服务状态卡（`/healthz`：正常 / 数据库未连接 / 服务不可用）、想法输入框、示例想法 chip、当前 BYOK 配置提示（未配置时引导去设置）、创建项目并跳转工作台 |
 | `/projects` | `Projects.tsx` | 项目列表（状态徽章：草稿 / 生成中 / 已就绪 / 失败；时间格式化）、打开、删除；空态引导 |
-| `/projects/:id` | `Workspace.tsx`（核心页面） | 左侧：阶段进度流 + 方案卡（确认/取消）+ 当前版本信息 + 迭代输入框；右侧：「预览 / 代码 / 历史」页签，桌面/手机预览切换，发布 / 取消发布 / 导出 ZIP / 提交到 Git，模型配置下拉切换（生成中禁用）；预览区含沙箱状态条（运行中/启动中/失败）、预览地址链接、后台入口 `/admin` 与管理员口令显示/复制、启动/停止/重试按钮 |
-| `/settings` | `Settings.tsx` | BYOK 多配置管理（列表、设为当前、删除、增删改查；显示脱敏 Key；测试连接；表单四栏：显示名、模型名、Base URL、API Key；展示服务端白名单域名与常见地址示例）；Git 集成（账户、Token、自动提交开关、测试连接、保存、清除） |
+| `/projects/:id` | `Workspace.tsx`（核心页面） | 左侧：阶段进度流 + 方案卡（确认/取消）+ 当前版本信息 + 迭代输入框；右侧：「预览 / 代码 / 历史」页签，桌面/手机预览切换，发布 / 取消发布 / 导出 ZIP，模型配置下拉切换（生成中禁用）；预览区含沙箱状态条（运行中/启动中/失败）、预览地址链接、后台入口 `/admin` 与管理员口令显示/复制、启动/停止/重试按钮 |
+| `/settings` | `Settings.tsx` | BYOK 多配置管理（列表、设为当前、删除、增删改查；显示脱敏 Key；测试连接；表单四栏：显示名、模型名、Base URL、API Key；展示服务端白名单域名与常见地址示例）；（v0.9.2 起已移除 Git 集成卡片；进入页面会清理旧版 `atoms.git.v1` 本机配置） |
 | `/p/:slug` | `Published.tsx` | 仅 SPA 占位（生产由 Caddy 把 `/p/*` 交给 API：302 到沙箱独立端口或返回休眠说明页） |
 | `*` | `NotFound` | 页面不存在 |
 
 ### 9.2 工作台交互细节
 
-- 状态：`project / version / versions / run / runStatus / stages / spec / error / loadError / rightTab / codeFile / viewport / instruction / busy / notice / publishedUrl / gitMsg / needsByok / byokEntries / activeByokId / sandbox / sandboxMsg / sandboxBusy / previewNonce / showPassword`。
+- 状态：`project / version / versions / run / runStatus / stages / spec / error / loadError / rightTab / codeFile / viewport / instruction / busy / notice / publishedUrl / needsByok / byokEntries / activeByokId / sandbox / sandboxMsg / sandboxBusy / previewNonce / showPassword`。
 - 阶段进度 `StageMap`：`spec / plan / iterate / review` 各含 `{status, text, summary}`，`files` 为「文件路径 → `{status, text, bytes}`」。`applyEvent` 将 SSE 事件映射到状态：`delta` 对代码文件最多保留末尾 200000 字符、对方案/计划/迭代文案保留末尾 900 字符（限内存）；`repair` 把问题列表写入 `review.text`；`sandbox` 更新沙箱运行态（starting/running/error + 端口与地址）；`failed` 展示「message（code）」。
 - 进入页面：并行加载项目、当前版本、版本列表、最新 run 与沙箱信息（`api.getSandbox`，失败不阻塞）；若有未完成 run（`queued/running/awaiting_confirm`）自动订阅其事件流；若项目尚无版本且已配置 BYOK，则 `autoStartedRef` 防止重复自动触发 `startSpec`。
 - 未配置 BYOK 时顶部/底部提示去设置页，不自动发请求；`startSpec` 遇到 `API_KEY_REQUIRED` 也切到 `needsByok` 提示。
@@ -663,11 +626,11 @@ type BuildEvent =
 
 - `rawFetch`：默认 `credentials:'same-origin'`、`Accept: application/json`、有 body 时加 `Content-Type: application/json`；网络异常抛 `ApiRequestError('NETWORK_ERROR', ..., 0)`。
 - `request<T>`：204 直接返回 `undefined`；非 2xx 解析 `{code, message}` 抛 `ApiRequestError(code, message, status)`；**若 `code === 'ACCESS_CODE_REQUIRED'` 且未重试过**，`window.prompt` 让用户输入访问码 → `POST /api/access-code` → 成功后自动重试原请求一次。
-- 导出函数与后端接口一一对应：`fetchHealth / bootstrapSession / listProjects / createProject / getProject / updateProjectTitle / deleteProject / startSpec / confirmRun / iterateProject / getRun / getLatestRun / cancelRun / listVersions / getCurrentVersion / rollbackProject / publishProject / unpublishProject / byokTest / gitTest / gitPush / getSandbox / startSandbox / stopSandbox`。
+- 导出函数与后端接口一一对应：`fetchHealth / bootstrapSession / listProjects / createProject / getProject / updateProjectTitle / deleteProject / startSpec / confirmRun / iterateProject / getRun / getLatestRun / cancelRun / listVersions / getCurrentVersion / rollbackProject / publishProject / unpublishProject / byokTest / getSandbox / startSandbox / stopSandbox`。
 
 ### 9.4 日志脱敏（`app.ts`）
 
-`LOG_REDACT_PATHS` 覆盖：`req.headers.authorization`、`req.headers.cookie`、`req.headers["x-byok-key"]`、`req.headers["x-git-token"]`、`res.headers["set-cookie"]`、`authorization`、`cookie`，替换为 `[REDACTED]`。配合代码层约束：错误信息不拼接 Key；`generation_runs` 不存 Key；`git` 子进程 stderr 先脱敏再归类；异常只记录 `message` 或经 Fastify 序列化的 `err`（请求头已脱敏）。
+`LOG_REDACT_PATHS` 覆盖：`req.headers.authorization`、`req.headers.cookie`、`req.headers["x-byok-key"]`、`res.headers["set-cookie"]`、`authorization`、`cookie`，替换为 `[REDACTED]`。配合代码层约束：错误信息不拼接 Key；`generation_runs` 不存 Key；异常只记录 `message` 或经 Fastify 序列化的 `err`（请求头已脱敏）。
 
 ---
 
@@ -677,10 +640,9 @@ type BuildEvent =
 
 | 边界 | 措施 |
 |---|---|
-| 访客身份 | 匿名 Cookie `vsid`（32 字节随机 hex，HttpOnly，SameSite=Lax，180 天）；库中仅存 sha256；所有项目 / 版本 / 运行 / 发布 / Git 接口按 `visitor_id` 过滤，越权与不存在统一 404（不泄露存在性） |
+| 访客身份 | 匿名 Cookie `vsid`（32 字节随机 hex，HttpOnly，SameSite=Lax，180 天）；库中仅存 sha256；所有项目 / 版本 / 运行 / 发布接口按 `visitor_id` 过滤，越权与不存在统一 404（不泄露存在性） |
 | 请求体 | zod 校验（长度、正则、枚举、UUID 格式）；非法 id 直接 404，避免进入 DB 查询 |
 | 模型调用（BYOK） | 必须 https、无凭据/查询串/锚点、禁止 IP、DNS 解析后禁内网、禁止重定向（不限域名，无白名单）；Key 仅请求头传入，内存使用，不落库不写日志 |
-| Git Token | 仅请求头 `X-Git-Token`；子进程环境变量 `http.extraHeader`；不写 URL / `.git/config`；stderr 脱敏后归类；`git_pushes` 不存 Token |
 | 生成物执行 | **每应用独立 Docker 容器**：`atoms-app-runtime:latest`，`USER 1000:1000`、只读根 + 只读 `/app` 挂载 + tmpfs `/tmp`、`--cap-drop ALL`、`no-new-privileges`、限内存 256MB/CPU 0.5/pids 128；独立宿主端口 `18100+` 即独立源；后台登录独立于平台（`ADMIN_PASSWORD` + `SESSION_SECRET` 注入环境变量，AES-256-GCM 密文存库）；生成物容器**不可**接触宿主 docker.sock |
 | 发布页隔离 | `GET /p/:slug` 302 到沙箱独立端口（独立源，读不到主站 Cookie）；旧快照兜底仍带 `PUBLISH_CSP`（`sandbox allow-scripts allow-forms allow-modals allow-popups; default-src 'none'; …`）+ `nosniff` + `no-referrer` + `no-store` |
 | 提示注入 | `BASE_SYSTEM` 声明用户想法 / 文件内容是数据、不得改变角色与输出格式；方案 / 计划输出受 zod schema 结构约束；生成物不接触服务端凭据；管理员口令/会话密钥不进 prompt、不写源码 |
@@ -693,15 +655,14 @@ type BuildEvent =
 | 威胁 | 对策 |
 |---|---|
 | 用户 Base URL 被用于 SSRF 打内网 / 云元数据 | 不限域名（v0.9 移除白名单）+ 禁 IP 字面量 + 仅 https + 出站前 DNS 解析禁内网/环回/元数据 + 禁止重定向；`byok/test` 同样走完整校验 |
-| Key 在服务端泄露 | 不落库、不进日志（pino redact）、不进 prompt、不进导出包 / 发布快照 / Git 仓库；内存中仅保留至 run 终态（`awaiting_confirm` 保留到确认） |
+| Key 在服务端泄露 | 不落库、不进日志（pino redact）、不进 prompt、不进导出包 / 发布快照；内存中仅保留至 run 终态（`awaiting_confirm` 保留到确认） |
 | 发布页 XSS / 越权访问主站 | CSP `sandbox` 不透明源 + `default-src 'none'`；主站与发布页不同路径、无共享存储 |
 | 枚举他人项目 / 运行 | uuid v4 + 归属过滤 + 失败统一 404 |
 | 试用期被刷模型 | 限流 + 并发上限 + 访问码（可选） |
-| Git Token 被记录 | 环境变量注入 + 脱敏 + 不落库 + 不打印 stderr 原文 |
 
 ### 10.3 当前安全局限（须如实告知使用方）
 
-1. **纯 HTTP**：BYOK Key 与 Git Token 在浏览器到服务器段明文传输，仅适合试用期；正式对外需启用 HTTPS（`docs/deploy.md` §7）。
+1. **纯 HTTP**：BYOK Key 在浏览器到服务器段明文传输，仅适合试用期；正式对外需启用 HTTPS（`docs/deploy.md` §7）。
 2. **`localStorage` 明文**：共享电脑 / 浏览器扩展可读到 Key；这是「Key 只存浏览器」的固有代价。
 3. **单实例内存限流**：重启清零、无法跨副本共享。
 4. **无 CSRF Token**：依赖 `SameSite=Lax` + 无登录态；若未来引入跨站表单类操作需补 CSRF 防护。
@@ -732,10 +693,6 @@ type BuildEvent =
 | `IP_HOURLY_RATE_LIMIT` | 否 | `30` | 每 IP 每小时生成次数 |
 | `TRIAL_ACCESS_CODE` | 否 | 空（不需要访问码） | 设置后须持 `tpass` Cookie 才能生成 |
 | `BYOK_ALLOWED_HOSTS` | 否（v0.9 已移除） | — | 旧 `.env` 残留会被忽略，不再校验 |
-| `GIT_ALLOWED_HOSTS` | 否 | 空（关闭 Git） | 如 `github.com`；不在其中则 `GIT_HOST_NOT_ALLOWED` |
-| `GIT_REPO_PREFIX` | 否 | `atoms-` | 自动建仓的默认前缀 |
-| `GIT_DEFAULT_VISIBILITY` | 否 | `private` | `private|public` |
-| `GIT_COMMIT_AUTHOR` | 否 | `Atoms Builder <builder@atoms.local>` | stdio MCP 兜底作者 |
 | `SANDBOX_ENABLED` | 否 | `true` | 是否启用每应用沙箱；`false` 时跳过真启动校验与容器编排 |
 | `DOCKER_SOCKET_PATH` | 否 | `/var/run/docker.sock` | Docker Engine API socket 路径 |
 | `SANDBOX_IMAGE` | 否 | `atoms-app-runtime:latest` | 应用运行时镜像 |
@@ -751,7 +708,7 @@ type BuildEvent =
 | `SANDBOX_DB_HOST` | 否 | `postgres` | 应用容器连接数据库的主机别名（api 启动时把 postgres 以该别名接入沙箱网络） |
 | `DOCKER_SOCKET_GID` | 否 | `987` | compose 的 `group_add`，宿主 docker 组 gid（`stat -c %g /var/run/docker.sock`） |
 
-前端相关（存浏览器，不入库）：`atoms.byok.v3`、`atoms.git.v1`；旧键 `atoms.byok.v2/v1` 自动迁移。
+前端相关（存浏览器，不入库）：`atoms.byok.v3`；旧键 `atoms.byok.v2/v1` 自动迁移；旧版 `atoms.git.v1`（已下线的 Git 集成）在页面加载时自动清理。
 
 运维脚本环境变量：`BACKUP_DIR`（默认 `/opt/atoms-backups`）、`RETAIN_DAYS`（7）、`OFFSITE_TARGET`（rsync 目标）、`BASE_URL`（探活地址，默认 `http://127.0.0.1`）、`HEALTH_LOG`（`/var/log/atoms-health.log`）、`HEALTH_ALERT_WEBHOOK`。
 
@@ -767,7 +724,6 @@ type BuildEvent =
 | BYOK | `API_KEY_REQUIRED`、`BASE_URL_NOT_ALLOWED`、`PROVIDER_AUTH_FAILED`、`PROVIDER_RATE_LIMITED`、`PROVIDER_BALANCE_EXHAUSTED`、`PROVIDER_UNREACHABLE` | 400 / 400 / 400 / 400 / 400 / 502（测试连接）或记录在 run 上 |
 | 生成引擎 | `MODEL_OUTPUT_INVALID`、`VALIDATION_FAILED`、`BUILD_CANCELLED` | 记录在 run 上（SSE `failed` 事件） |
 | 发布 | `PUBLISH_SLUG_CONFLICT` | — |
-| Git | `GIT_HOST_NOT_ALLOWED`、`GIT_AUTH_FAILED`、`GIT_REPO_CREATE_FAILED`、`GIT_REPO_NOT_FOUND`、`GIT_PUSH_REJECTED`、`GIT_UNREACHABLE` | 400 / 400 / 403 / 404 / 409 / 502 或 504 |
 | 通用 | `NOT_FOUND`、`INTERNAL` | 404 / 500 |
 
 统一响应体：`{ code: ErrorCode, message: string }`。运行期失败同时记录在 `generation_runs.error_code`，并通过 SSE 的 `failed` 事件推给前端。
@@ -780,9 +736,9 @@ type BuildEvent =
 
 | 文件 | 数量 | 覆盖内容 |
 |---|---|---|
-| `test/config.test.ts` | 9 | 必填校验、移除白名单后旧变量被忽略、`GIT_*` 默认值、fail-fast 等 |
+| `test/config.test.ts` | 9 | 必填校验、移除白名单后旧变量被忽略、fail-fast 等 |
 | `test/byokBaseUrl.test.ts` | 7 | `validateByokBaseUrl`（https、IP、查询串、凭据、任意公网域名通过）、私网 IP 判定、DNS 解析校验（已移除 `isHostAllowed`） |
-| `test/engine.test.ts` | 10 | `MockProvider` 跑通 spec→plan→**七文件**→校验→迭代；校验规则（缺文件 / JS 语法 / CSS 花括号 / 后台与 server 规则）；截断重试（finish_reason=length）；Provider 默认不传 max_tokens；各阶段提示词不带 maxTokens；OpenAI Provider 的 401/400 降级；发布 HTML 与 CSP；Git 的 `resolveGitPlatform / mapGitFailure / redactSecrets / authConfigEnv`；`readModelHeaders / resolveActiveModel` |
+| `test/engine.test.ts` | 10 | `MockProvider` 跑通 spec→plan→**七文件**→校验→迭代；校验规则（缺文件 / JS 语法 / CSS 花括号 / 后台与 server 规则）；截断重试（finish_reason=length）；Provider 默认不传 max_tokens；各阶段提示词不带 maxTokens；OpenAI Provider 的 401/400 降级；发布 HTML 与 CSP；`readModelHeaders / resolveActiveModel` |
 | `test/health.test.ts` | 6 | `/healthz` 200/503、404 契约、错误处理、日志脱敏配置 |
 | `test/projects.test.ts` | 12 | `bootstrap` 响应形状、访客 Cookie、项目 CRUD、越权 404、输入校验（含超长想法不再被拒）、访问码流程 |
 | `test/sandbox.test.ts`（T14 新增） | 8 | Docker 容器创建参数（User `1000:1000`、ReadonlyRootfs、Memory 256MB、NanoCpus 0.5、只读 bind、SecurityOpt/CapDrop、PortBindings、NetworkMode）；start/stop/remove 状态机；`demuxDockerLogs`；`sealSecret/openSecret` 与口令格式；容器名/schema 名派生 |
@@ -804,9 +760,8 @@ type BuildEvent =
 
 ### 13.4 尚未验证 / 测试盲区
 
-1. **真实模型端到端**：需用户在浏览器填入真实 API Key 走完「创建 → 方案 → 确认 → 构建 → 七文件生成 → 真启动校验 → 预览 → 后台登录 → 迭代 → 发布 → Git」。单元测试用 `MockProvider` 覆盖流水线逻辑，真实服务商的流式差异（`response_format` 不支持、`stream_options` 忽略、速率限制）仅在 `openaiProvider` 层做了兼容处理，未经多方实测。
+1. **真实模型端到端**：需用户在浏览器填入真实 API Key 走完「创建 → 方案 → 确认 → 构建 → 七文件生成 → 真启动校验 → 预览 → 后台登录 → 迭代 → 发布」。单元测试用 `MockProvider` 覆盖流水线逻辑，真实服务商的流式差异（`response_format` 不支持、`stream_options` 忽略、速率限制）仅在 `openaiProvider` 层做了兼容处理，未经多方实测。
 2. **真实模型生成的全栈七文件通过真启动校验**：`MockProvider` 的七文件已跑通（含 `desc` 保留字修复），但不同模型写出的 `server.js` / `db/schema.sql` 质量差异需用真实 Key 验证回修闭环。
-3. **真实 Git 推送**：`git_mcp` 逻辑经单测（脱敏、错误映射）与线上接口可用性验证，但未用真实 GitHub Token 完整跑通建仓 + 推送（需用户提供 Token 验收）。
 4. **SSE 断线续看**：服务端 `after_seq` / `Last-Event-ID` 有实现与逻辑审查，未做浏览器断网重连的自动化测试。
 5. **移动端 / 交叉浏览器**：未系统测试。
 6. **沙箱出网防护**：当前生成物容器可出网（见 §10.3 第 7 条），未做 egress 限制与验证。
@@ -863,11 +818,9 @@ type BuildEvent =
 | 每应用 schema 共用 DB 用户 `atoms` | 隔离依赖 `search_path` 而非独立角色 | 恶意生成物理论上可跨 schema 读写；后续应为每应用建独立 DB 角色并授权仅本 schema |
 | 沙箱端口公网可直接访问 | 无平台鉴权，仅靠不可枚举端口 | 单人自用可接受；多人使用前需在容器前加访问控制 |
 | `app_runtime` 镜像仅预装 express@4 + pg@8 | 生成物只能依赖这两个 npm 包 + Node 内置模块 | 扩大依赖需更新 `apps/app-runtime/Dockerfile` 并在 prompt 中声明 |
-| Git 平台仅 GitHub | `GIT_PLATFORMS` 只有 `github`；stdio MCP 描述里写 `git_commit_push` 但实际导出函数为 `gitCommitAndPush`（进程内） | 扩展 GitLab / Gitee 需在 `mcp/git/index.ts` 补平台适配 |
 | `Published.tsx` 占位 | 生产路由由 Caddy 交给 API；仅 SPA 内跳转无实际内容 | 保留以免直接访问 SPA 路由时空白；如需展示可改为请求 `/p/:slug` 快照 |
 | 前端未使用 SSE `after_seq` 续传 | 新事件流固定 `after_seq=0`（服务端可回放，浏览器自动重连会带 `Last-Event-ID`） | 长时间断网重连可续看，但组件层未持久化 `lastSeq`；如需严格续看可改 `EventSource` 封装 |
 | 无速率限制的测试接口成本 | `byok/test` 每 IP 20 次 / 10 分钟 | 可接受；跨 IP 滥用需在网关层处理 |
-| Git 子进程依赖 `git` 二进制 | 运行镜像预装 `git`（alpine apk） | 精简镜像时不可移除；Windows 本地开发需安装 Git |
 | 错误码 `BUILD_CANCELLED`、`PUBLISH_SLUG_CONFLICT` 已定义但未实际抛出 | 取消走 `AbortError` 分支；slug 冲突用重试 + `onConflictDoNothing` | 保留占位，便于后续细化 |
 
 ---
@@ -932,7 +885,7 @@ type BuildEvent =
   │◀── run_status: succeeded ──│ 写 run_events                                        │
   │ (SSE end) → 刷新项目/版本/沙箱 │                                                      │
   │ iframe src=http://<host>:18100/ · /admin 登录 · /api/data/items 读写                  │
-  │ POST .../publish → 302 /p/{slug} → 沙箱端口 · 导出 ZIP · git/push · iterate · rollback  │
+  │ POST .../publish → 302 /p/{slug} → 沙箱端口 · 导出 ZIP · iterate · rollback             │
 ```
 
 ### 17.2 关键文件索引
@@ -947,7 +900,6 @@ type BuildEvent =
 | BYOK 与 SSRF 防护 | `apps/api/src/lib/modelResolver.ts`、`apps/api/src/routes/{runs,settings}.ts` |
 | SSE | `apps/api/src/routes/runs.ts`、`apps/web/src/app/pages/Workspace.tsx` |
 | 发布 / 快照 / CSP | `apps/api/src/routes/publish.ts`、`apps/api/src/lib/publishHtml.ts` |
-| Git 集成 | `apps/api/src/mcp/git/{index,stdio}.ts`、`apps/api/src/routes/git.ts` |
 | 前端模型配置 / 预览导出 | `apps/web/src/lib/{settings,preview,api}.ts` |
 | 数据模型与迁移 | `apps/api/src/db/{schema,client,migrate}.ts`、`apps/api/drizzle/` |
 | 共享契约 | `packages/shared/src/index.ts` |
@@ -965,7 +917,6 @@ type BuildEvent =
 | slug | 发布页的 8 位随机短标识（`/p/{slug}`） |
 | `vsid` | 匿名访客 Cookie 令牌（库里存 sha256） |
 | `tpass` | 试用访问码通过后的签名 Cookie |
-| git_mcp | 内置 Git 能力的 MCP 工具集合（自动建仓 / 提交 / 推送） |
 | 沙箱 | 每应用独立 Docker 容器 + 独立宿主端口 + 独立 Postgres schema 的运行时环境（`atoms-app-runtime:latest`） |
 | `app_<16hex>` | 每应用在平台 Postgres 实例中的独立 schema 名 |
 | `atoms_admin` | 生成物后台登录成功后下发的 HttpOnly cookie（HMAC 签名，密钥为平台注入的 `SESSION_SECRET`） |

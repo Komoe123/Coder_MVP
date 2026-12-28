@@ -16,10 +16,6 @@ export function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     maxConcurrentRuns: 3,
     ipHourlyRateLimit: 30,
     trialAccessCode: undefined,
-    gitAllowedHosts: ['github.com'],
-    gitRepoPrefix: 'atoms-',
-    gitDefaultVisibility: 'private',
-    gitCommitAuthor: 'Atoms Builder <builder@atoms.local>',
     ...overrides,
   };
 }

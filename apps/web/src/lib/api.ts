@@ -3,9 +3,6 @@ import type {
   ByokTestResponse,
   CreateProjectInput,
   GenerationRunDto,
-  GitPushRequest,
-  GitPushResult,
-  GitTestResponse,
   HealthResponse,
   Project,
   ProjectListResponse,
@@ -234,24 +231,8 @@ export function stopSandbox(projectId: string): Promise<{ ok: boolean; sandbox: 
   });
 }
 
-// ---------------- BYOK / Git ----------------
+// ---------------- BYOK ----------------
 
 export function byokTest(headers: Record<string, string>): Promise<ByokTestResponse> {
   return request<ByokTestResponse>(API_PATHS.byokTest, { method: 'POST', headers });
-}
-
-export function gitTest(headers: Record<string, string>): Promise<GitTestResponse> {
-  return request<GitTestResponse>(API_PATHS.gitTest, { method: 'POST', headers });
-}
-
-export function gitPush(
-  projectId: string,
-  input: GitPushRequest,
-  headers: Record<string, string>,
-): Promise<GitPushResult> {
-  return request<GitPushResult>(`/api/projects/${encodeURIComponent(projectId)}/git/push`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(input),
-  });
 }

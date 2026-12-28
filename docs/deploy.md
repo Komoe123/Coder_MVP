@@ -10,8 +10,8 @@
 | 服务 | 镜像 / 构建 | 对外端口 | 说明 |
 |---|---|---|---|
 | `caddy` | `apps/web/Dockerfile`（构建 SPA → caddy 镜像） | `80`（`HTTP_PORT` 可改） | 平台入口：静态站点 + `/healthz` + `/api/*` + `/p/*`；启用 HTTPS 后加 `443` |
-| `api` | `apps/api/Dockerfile`（Node 22 非 root，含 `git`） | 不映射 | Fastify API：访客 Cookie、项目/版本/发布、生成调度 + SSE、BYOK 透传、内置 `git_mcp`、沙箱编排（挂 `docker.sock`） |
-| `postgres` | `postgres:16-alpine` | `127.0.0.1:5432` | 数据存储（9 张业务表 + 每应用 schema `app_*`）；仅本机回环，供排障/备份用 |
+| `api` | `apps/api/Dockerfile`（Node 22 非 root） | 不映射 | Fastify API：访客 Cookie、项目/版本/发布、生成调度 + SSE、BYOK 透传、沙箱编排（挂 `docker.sock`）；v0.9.2 起已移除 Git 推送 |
+| `postgres` | `postgres:16-alpine` | `127.0.0.1:5432` | 数据存储（8 张业务表 + 每应用 schema `app_*`；v0.9.2 已删除 `git_pushes`）；仅本机回环，供排障/备份用 |
 | `atoms-app-runtime`（按需） | `apps/app-runtime/Dockerfile` 构建 `atoms-app-runtime:latest` | 由 api 编排，**每应用一个容器**，映射宿主端口 `18100+` | 生成物全栈运行时：node:20-alpine + express@4 + pg@8，USER 1000:1000 |
 
 - 代码目录：`/opt/atoms-mvp`；环境变量：`/opt/atoms-mvp/.env`（600，不入库）。
@@ -36,7 +36,7 @@ mkdir -p /opt/atoms-mvp && tar xzf atoms-mvp.tgz -C /opt/atoms-mvp && cd /opt/at
 cp .env.example .env && chmod 600 .env
 # 编辑 .env：POSTGRES_PASSWORD、DATABASE_URL（与密码一致）、SESSION_SECRET（openssl rand -hex 32）、
 #           APP_BASE_URL、HTTP_PORT=80（BYOK 的 Base URL 不设域名白名单，旧 .env 里的 BYOK_ALLOWED_HOSTS 会被忽略）
-# 可选：TRIAL_ACCESS_CODE（试用访问码）、GIT_ALLOWED_HOSTS
+# 可选：TRIAL_ACCESS_CODE（试用访问码）；旧 .env 里的 GIT_* 变量会被忽略
 # 沙箱（v0.8）：SANDBOX_ENABLED=true、SANDBOX_NETWORK=atoms-apps、SANDBOX_NETWORK_INTERNAL=false、
 #   SANDBOX_PORT_BASE=18100、SANDBOX_HOST_PATH=/opt/atoms-sandbox、SANDBOX_DB_HOST=postgres、
 #   DOCKER_SOCKET_GID=$(stat -c %g /var/run/docker.sock)（取实际输出值）

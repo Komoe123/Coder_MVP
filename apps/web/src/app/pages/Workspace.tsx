@@ -12,11 +12,10 @@ import type {
 import * as api from '../../lib/api';
 import { ApiRequestError } from '../../lib/api';
 import {
-  buildGitHeaders,
   buildModelHeaders,
+  clearLegacyGitConfig,
   entryLabel,
   getActiveByok,
-  getGitConfig,
   listByokEntries,
   setActiveByok,
 } from '../../lib/settings';
@@ -167,7 +166,6 @@ export default function Workspace() {
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [publishedUrl, setPublishedUrl] = useState<string | null>(null);
-  const [gitMsg, setGitMsg] = useState<string | null>(null);
   // T15：应用运行时沙箱（独立容器 + 独立端口 / 独立源）
   const [sandbox, setSandbox] = useState<SandboxInfo | null>(null);
   const [sandboxMsg, setSandboxMsg] = useState<string | null>(null);
@@ -182,7 +180,6 @@ export default function Workspace() {
 
   const esRef = useRef<EventSource | null>(null);
   const autoStartedRef = useRef(false);
-  const autoPushedVersionRef = useRef(0);
 
   const closeStream = (): void => {
     esRef.current?.close();
@@ -397,6 +394,10 @@ export default function Workspace() {
   }
 
   useEffect(() => {
+    clearLegacyGitConfig();
+  }, []);
+
+  useEffect(() => {
     if (!id) return;
     let cancelled = false;
     autoStartedRef.current = false;
@@ -502,21 +503,6 @@ export default function Workspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, active, runStatus, spec]);
 
-  // 生成成功后：若开启了「自动提交到 Git」，自动推一次当前版本
-  useEffect(() => {
-    if (runStatus !== 'succeeded' || !version || !project) return;
-    const cfg = getGitConfig();
-    if (!cfg?.autoCommit) return;
-    if (autoPushedVersionRef.current === version.versionNo) return;
-    const headers = buildGitHeaders(cfg);
-    if (!headers) return;
-    autoPushedVersionRef.current = version.versionNo;
-    void api
-      .gitPush(project.id, {}, headers)
-      .then((r) => setGitMsg(r.status === 'pushed' ? `已自动提交 ${r.commitSha} 到 ${r.repoUrl}` : `v${r.versionNo} 内容与仓库一致，无需提交`))
-      .catch((err: unknown) => setGitMsg(err instanceof Error ? `自动提交失败：${err.message}` : '自动提交失败'));
-  }, [runStatus, version, project]);
-
   const sandboxRunning = sandbox?.status === 'running' && Boolean(sandbox.url);
   const adminUrl = sandbox?.url ? `${sandbox.url.replace(/\/$/, '')}/admin` : null;
 
@@ -617,29 +603,6 @@ export default function Workspace() {
       await downloadZip(project.title, version.versionNo, version.files);
     } catch {
       setError('导出失败，请重试');
-    }
-  }
-
-  async function handleGitPush(): Promise<void> {
-    if (!project || !version) return;
-    const headers = buildGitHeaders();
-    if (!headers) {
-      setGitMsg('请先到「设置 → Git 集成」填写账户与 Token（只需填一次）');
-      return;
-    }
-    setBusy('git');
-    setGitMsg(null);
-    try {
-      const r = await api.gitPush(project.id, {}, headers);
-      setGitMsg(
-        r.status === 'pushed'
-          ? `已提交 ${r.commitSha} 到 ${r.repoUrl}（${r.createdRepo ? '自动新建私有仓库' : '复用已有仓库'}）`
-          : `v${r.versionNo} 内容与仓库一致，无需提交`,
-      );
-    } catch (err) {
-      setGitMsg(err instanceof Error ? `提交失败：${err.message}` : '提交失败');
-    } finally {
-      setBusy(null);
     }
   }
 
@@ -1029,14 +992,6 @@ export default function Workspace() {
               >
                 导出 ZIP
               </button>
-              <button
-                type="button"
-                onClick={() => void handleGitPush()}
-                disabled={!version || busy === 'git'}
-                className="rounded-md border border-slate-200 px-2 py-1 text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {busy === 'git' ? '提交中…' : '提交到 Git'}
-              </button>
             </div>
           </div>
 
@@ -1047,9 +1002,6 @@ export default function Workspace() {
                 {typeof window !== 'undefined' ? window.location.origin + publishedUrl : publishedUrl}
               </a>
             </div>
-          ) : null}
-          {gitMsg ? (
-            <div className="border-b border-slate-100 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600">{gitMsg}</div>
           ) : null}
           {sandboxRunning && adminUrl ? (
             <div className="flex flex-wrap items-center gap-2 border-b border-indigo-100 bg-indigo-50 px-3 py-1.5 text-[11px] text-indigo-800">

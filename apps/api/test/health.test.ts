@@ -67,13 +67,12 @@ describe('通用错误处理', () => {
 });
 
 describe('日志脱敏规则', () => {
-  it('覆盖 authorization / cookie / x-byok-key / x-git-token', () => {
+  it('覆盖 authorization / cookie / x-byok-key', () => {
     expect(LOG_REDACT_PATHS).toEqual(
       expect.arrayContaining([
         'req.headers.authorization',
         'req.headers.cookie',
         'req.headers["x-byok-key"]',
-        'req.headers["x-git-token"]',
       ]),
     );
   });

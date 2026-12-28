@@ -9,13 +9,6 @@ import { validateFiles } from '../src/engine/validators.js';
 import { createOpenAIProvider } from '../src/engine/openaiProvider.js';
 import { EngineError, type LLMProvider, type LLMRequest } from '../src/engine/types.js';
 import { PUBLISH_CSP, buildPublishedHtml } from '../src/lib/publishHtml.js';
-import {
-  authConfigEnv,
-  mapGitFailure,
-  redactSecrets,
-  resolveGitPlatform,
-} from '../src/mcp/git/index.js';
-import { HttpError } from '../src/lib/errors.js';
 import { readModelHeaders, resolveActiveModel } from '../src/lib/modelResolver.js';
 import { makeByokTestConfig } from './testConfig.js';
 
@@ -432,30 +425,5 @@ describe('OpenAI 兼容 Provider（SSE 解析）', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  });
-});
-
-describe('内置 git_mcp 纯函数', () => {
-  it('脱敏、鉴权注入、平台白名单与错误映射', () => {
-    const redacted = redactSecrets('fatal: Authentication failed for abc-secret-token', ['abc-secret-token']);
-    expect(redacted).not.toContain('abc-secret-token');
-    const env = authConfigEnv('tok123');
-    const decoded = Buffer.from(String(env.GIT_CONFIG_VALUE_0).replace('Authorization: Basic ', ''), 'base64').toString('utf8');
-    expect(decoded).toBe('x-access-token:tok123');
-    expect(env.GIT_CONFIG_KEY_0).toBe('http.extraHeader');
-
-    expect(resolveGitPlatform('github', ['github.com']).host).toBe('github.com');
-    let err: unknown;
-    try {
-      resolveGitPlatform('github', []);
-    } catch (e) {
-      err = e;
-    }
-    expect(err).toBeInstanceOf(HttpError);
-    expect((err as HttpError).code).toBe('GIT_HOST_NOT_ALLOWED');
-
-    expect(mapGitFailure('remote: Authentication failed for user', false).code).toBe('GIT_AUTH_FAILED');
-    expect(mapGitFailure('! [rejected] main -> main (fetch first)', false).code).toBe('GIT_PUSH_REJECTED');
-    expect(mapGitFailure('Could not resolve host: github.com', false).code).toBe('GIT_UNREACHABLE');
   });
 });

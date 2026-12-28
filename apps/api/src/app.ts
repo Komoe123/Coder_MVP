@@ -23,15 +23,13 @@ import { registerRunRoutes } from './routes/runs.js';
 import { registerVersionRoutes } from './routes/versions.js';
 import { registerPublishRoutes, registerPublicSiteRoutes } from './routes/publish.js';
 import { registerSettingsRoutes } from './routes/settings.js';
-import { registerGitRoutes } from './routes/git.js';
 import { registerSandboxRoutes } from './routes/sandbox.js';
 
-/** 日志脱敏规则：T1 先行，T10 的 BYOK Key / T12 的 Git Token 也在其中 */
+/** 日志脱敏规则：authorization / cookie / BYOK Key 不进日志 */
 export const LOG_REDACT_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',
   'req.headers["x-byok-key"]',
-  'req.headers["x-git-token"]',
   'res.headers["set-cookie"]',
   'authorization',
   'cookie',
@@ -125,7 +123,6 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
       await registerPublishRoutes(instance, { db: runService.db, runService, config: opts.config });
       await registerPublicSiteRoutes(instance, { db: runService.db, runService, config: opts.config });
       await registerSettingsRoutes(instance, { config: opts.config });
-      await registerGitRoutes(instance, { db: runService.db, config: opts.config });
       await registerSandboxRoutes(instance, { runService, config: opts.config });
     }
   });

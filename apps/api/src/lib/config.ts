@@ -31,10 +31,6 @@ const envSchema = z.object({
   IP_HOURLY_RATE_LIMIT: intWithDefault(30, 1),
   TRIAL_ACCESS_CODE: optionalStr,
   // MVP 不设平台额度，模型一律走访客自带 API Key；Base URL 不限域名，但仍校验 https / 非 IP / 公网解析。
-  GIT_ALLOWED_HOSTS: optionalStr,
-  GIT_REPO_PREFIX: strWithDefault('atoms-'),
-  GIT_DEFAULT_VISIBILITY: z.preprocess(emptyToUndefined, z.enum(['private', 'public']).default('private')),
-  GIT_COMMIT_AUTHOR: strWithDefault('Atoms Builder <builder@atoms.local>'),
 
   // ---- T14 每应用运行时沙箱（Docker 编排） ----
   // 默认开启；没有 Docker socket 时运行时会退化为「仅静态校验、不起容器」
@@ -78,10 +74,6 @@ export interface AppConfig {
   maxConcurrentRuns: number;
   ipHourlyRateLimit: number;
   trialAccessCode?: string;
-  gitAllowedHosts: string[];
-  gitRepoPrefix: string;
-  gitDefaultVisibility: 'private' | 'public';
-  gitCommitAuthor: string;
 
   // ---- T14 每应用运行时沙箱 ----
   sandboxEnabled: boolean;
@@ -120,11 +112,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   const e = parsed.data;
 
-  const gitAllowedHosts = (e.GIT_ALLOWED_HOSTS ?? '')
-    .split(',')
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-
   return {
     nodeEnv: e.NODE_ENV,
     port: e.PORT,
@@ -139,10 +126,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     maxConcurrentRuns: e.MAX_CONCURRENT_RUNS,
     ipHourlyRateLimit: e.IP_HOURLY_RATE_LIMIT,
     trialAccessCode: e.TRIAL_ACCESS_CODE,
-    gitAllowedHosts,
-    gitRepoPrefix: e.GIT_REPO_PREFIX,
-    gitDefaultVisibility: e.GIT_DEFAULT_VISIBILITY,
-    gitCommitAuthor: e.GIT_COMMIT_AUTHOR,
     sandboxEnabled: e.SANDBOX_ENABLED === 'true',
     dockerSocketPath: e.DOCKER_SOCKET_PATH,
     sandboxImage: e.SANDBOX_IMAGE,
