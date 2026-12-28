@@ -24,7 +24,7 @@
 | **每应用独立运行时沙箱** | 平台经 `/var/run/docker.sock` 为每个项目拉起 `atoms-app-runtime:latest` 容器（非 root 1000:1000、只读根、限 256MB/0.5CPU/128 pids、CapDrop ALL），独立宿主端口 `18100+`，独立 schema `app_<16位hex>` |
 | **后台 CMS 独立登录** | 平台为每应用随机生成管理员口令 `ADMIN_PASSWORD` 与会话密钥 `SESSION_SECRET` 注入容器环境变量（AES-256-GCM 封装存 `app_sandboxes`，不写源码/不进 prompt），生成物 `/api/auth/login` 校验后下发 HttpOnly cookie `atoms_admin` |
 | **密钥不落地** | BYOK Key 仅存浏览器，随单次请求经请求头进服务端内存，不写库、不写文件、不进日志、不进 prompt / 导出包（v0.9.2 起无 Git Token，v0.9.3 起无发布快照） |
-| **当前仅 HTTP** | 上线时用纯 HTTP（`http://<服务器IP>`）验证功能；拿到域名后按 `docs/deploy.md` §7 启用 Caddy 自动 HTTPS |
+| **当前仅 HTTP** | 当前以纯 HTTP（`APP_BASE_URL=http://<服务器IP>`）运行；拿到域名后按 `docs/deploy.md` §7 启用 Caddy 自动 HTTPS |
 
 ### 1.3 功能清单
 
@@ -196,7 +196,7 @@ apps/web ──▶ packages/shared（类型与常量）──▶ apps/api（同�
 - 日志统一 `json-file`，`max-size: 10m`、`max-file: 3`（compose 顶部 `x-logging` 锚点）。
 - `api` 通过 `env_file: .env` 注入配置，并**覆盖** `DATABASE_URL` 为容器内主机 `postgres`（`.env` 里保留 `localhost` 供本机直跑）；额外覆盖 `DOCKER_SOCKET_PATH=/var/run/docker.sock`、`SANDBOX_HOST_PATH=/opt/atoms-sandbox`、`SANDBOX_PORT_BASE`。
 - `api` 镜像以 `USER node`（uid 1000）运行；`ENTRYPOINT` 先执行迁移再 `exec node dist/server.js`，保证 `SIGTERM` 直达 Node 进程。
-- `api` 挂载 docker.sock 后以 `group_add: ["${DOCKER_SOCKET_GID:-987}"]` 获得 socket 访问权限（线上 socket 属 `root:docker`，gid=987）。
+- `api` 挂载 docker.sock 后以 `group_add: ["${DOCKER_SOCKET_GID:-987}"]` 获得 socket 访问权限（线上以 `stat -c %g /var/run/docker.sock` 为准）。
 - 沙箱目录 `/opt/atoms-sandbox` 需属 `1000:1000`（api 容器内 `node` 用户写源码）；宿主机与容器内**同路径挂载**，这样 api 写出的宿主路径可被 Docker daemon 作为应用容器的 bind source。
 - `restart: unless-stopped`：宿主重启后服务自动恢复（服务器曾断电重启，容器自动拉起）；应用容器为 `RestartPolicy: no`，由平台启动时/空闲回收管理。
 - 安全组：除 `22 / 80` 外需放行沙箱端口段 `18100–20000`（线上实测已放行；`18100+` 公网直连）。
@@ -523,7 +523,7 @@ type BuildEvent =
 **生命周期**：`touch(projectId)` 刷新 `last_access_at`；`idleCleanup()` 停止超过 `SANDBOX_IDLE_MINUTES`（默认 10）未访问的运行中容器（仅 `stop` 不删文件与数据）；删除项目时路由调用 `sandbox.remove(projectId)` → 删容器 + 删源码目录 + `DROP SCHEMA` + 删 `app_sandboxes` 行。
 
 
-**验证（线上实测，2026-12-27）**：`GET http://<服务器IP>:18100/` 200、`/api/health` 200、`/admin` 200、`/api/auth/login` 200、未登录 `POST /api/data/items` 401、登录后 `POST` 201、`GET /api/data/items` 200 返回落库数据；`/p/<slug>` 302 到 `http://<服务器IP>:18100/`；`DELETE` 取消发布后容器回收。单测见 `test/sandbox.test.ts`（8）与 `test/sandboxService.test.ts`（6）。
+**验证（线上实测）**：`GET http://<服务器IP>:18100/` 200、`/api/health` 200、`/admin` 200、`/api/auth/login` 200、未登录 `POST /api/data/items` 401、登录后 `POST` 201、`GET /api/data/items` 200 返回落库数据；`/p/<slug>` 302 到沙箱独立端口（该功能已于 v0.9.3 下线）。单测见 `test/sandbox.test.ts`（8）与 `test/sandboxService.test.ts`（6）。
 
 ---
 
@@ -750,7 +750,7 @@ v0.9.3 起，平台**不再提供「发布到独立链接」能力**，相关实
 
 ### 14.2 线上 e2e（`.workbuddy/tools/e2e-byok.mjs`，14 项全 PASS）
 
-对线上 `http://<服务器IP>` 执行（v0.9 起已移除域名白名单，原「非白名单域名 → 400 BASE_URL_NOT_ALLOWED」断言改为「非白名单公网 https 域名可达并返回 PROVIDER_AUTH_FAILED」）：`/healthz` 200 且 db up；bootstrap 返回 `byokRequired:true`，且不含 `byokProviders/quota/modelModes`（v0.9 起也不含 `byokAllowedHosts`）；创建项目 201；`/spec` 缺全部模型头 → 400 `API_KEY_REQUIRED`；缺 Base URL → 400 `API_KEY_REQUIRED`；http Base URL → 400 `BASE_URL_NOT_ALLOWED`；IP Base URL → 400 `BASE_URL_NOT_ALLOWED`；非白名单域名 → 400 `BASE_URL_NOT_ALLOWED`；缺模型名 → 400 `API_KEY_REQUIRED`；缺 Key → 400 `API_KEY_REQUIRED`；`/iterate` 缺头 → 400 `API_KEY_REQUIRED`；`/byok/test` 假 Key → 非 500 且返回可读 code；`/byok/test` 非白名单 → 400 `BASE_URL_NOT_ALLOWED`（不发外网请求）；删除项目 204。
+对线上 `APP_BASE_URL` 执行（v0.9 起已移除域名白名单，原「非白名单域名 → 400 BASE_URL_NOT_ALLOWED」断言改为「非白名单公网 https 域名可达并返回 PROVIDER_AUTH_FAILED」）：`/healthz` 200 且 db up；bootstrap 返回 `byokRequired:true`，且不含 `byokProviders/quota/modelModes`（v0.9 起也不含 `byokAllowedHosts`）；创建项目 201；`/spec` 缺全部模型头 → 400 `API_KEY_REQUIRED`；缺 Base URL → 400 `API_KEY_REQUIRED`；http Base URL → 400 `BASE_URL_NOT_ALLOWED`；IP Base URL → 400 `BASE_URL_NOT_ALLOWED`；非白名单域名 → 400 `BASE_URL_NOT_ALLOWED`；缺模型名 → 400 `API_KEY_REQUIRED`；缺 Key → 400 `API_KEY_REQUIRED`；`/iterate` 缺头 → 400 `API_KEY_REQUIRED`；`/byok/test` 假 Key → 非 500 且返回可读 code；`/byok/test` 非白名单 → 400 `BASE_URL_NOT_ALLOWED`（不发外网请求）；删除项目 204。
 
 ### 14.3 已完成的运行验证
 
@@ -776,7 +776,7 @@ v0.9.3 起，平台**不再提供「发布到独立链接」能力**，相关实
 
 ### 15.1 服务器现状（截至本文档版本）
 
-- 地址：`<服务器IP>`（当前纯 HTTP 80）；部署目录 `/opt/atoms-mvp`（由 git archive 包解压，`docker compose up -d --build` 启动）。
+- 入口：`APP_BASE_URL`（当前纯 HTTP 80，见 `.env`）；部署目录 `/opt/atoms-mvp`（由 git archive 包解压，`docker compose up -d --build` 启动）。
 - `.env`：BYOK-only，v0.9 已删除 `BYOK_ALLOWED_HOSTS` 行；已清理旧的 `PLATFORM_*` 变量；历史备份在服务器用户主目录的 `.env` 备份文件中；**v0.8 追加沙箱段**（`SANDBOX_ENABLED=true`、`SANDBOX_NETWORK=atoms-apps`、`SANDBOX_NETWORK_INTERNAL=false`、`SANDBOX_INTERNAL_PROBE=true`、`SANDBOX_HOST_PATH=/opt/atoms-sandbox`、`SANDBOX_DB_HOST=postgres`、`DOCKER_SOCKET_GID=<socket gid>`）。
 - 沙箱运行时：`atoms-app-runtime:latest` 已构建；`/opt/atoms-sandbox` 属主 `1000:1000`；安全组已放行 `18100–20000`；`atoms-apps` 网络已建立并接入 `atoms-mvp-api-1` 与 `atoms-mvp-postgres-1`。
 - 存在 `scripts/backup-db.sh` 自动备份目录 `/opt/atoms-backups`；cron 文件 `/etc/cron.d/atoms-ops`。

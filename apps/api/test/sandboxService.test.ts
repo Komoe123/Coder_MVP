@@ -88,7 +88,7 @@ function makeConfig(over: Partial<AppConfig> = {}): AppConfig {
     nodeEnv: 'test',
     port: 3000,
     host: '127.0.0.1',
-    appBaseUrl: 'http://<服务器IP>',
+    appBaseUrl: 'http://localhost:8080',
     databaseUrl: 'postgres://atoms:pwd@localhost:5432/atoms',
     databasePoolMax: 5,
     databaseConnectTimeoutMs: 5000,

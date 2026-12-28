@@ -48,7 +48,7 @@
 | **每应用独立沙箱** | 平台经 `/var/run/docker.sock` 为每个项目拉起 `atoms-app-runtime:latest` 容器（非 root 1000:1000、只读根、256MB / 0.5CPU / 128 pids、CapDrop ALL），独立宿主端口 `18100+`，独立 schema `app_<16位hex>` |
 | **后台 CMS 独立登录** | 平台为每应用随机生成管理员口令 `ADMIN_PASSWORD` 与会话密钥 `SESSION_SECRET`，AES-256-GCM 封装存 `app_sandboxes`（不写源码 / 不进 prompt），容器启动时注入环境变量；生成物登录后下发 HttpOnly cookie `atoms_admin` |
 | **无 Git 推送、无发布托管** | 交付渠道只有沙箱预览与导出 ZIP；Git 推送（v0.9.2）与发布 `/p/{slug}`（v0.9.3）均已整体下线 |
-| **当前仅 HTTP** | 上线时用纯 HTTP（`http://<服务器IP>`）验证功能；拿到域名后按 `docs/deploy.md` §7 启用 Caddy 自动 HTTPS |
+| **当前仅 HTTP** | 当前以纯 HTTP（`APP_BASE_URL=http://<服务器IP>`）运行；拿到域名后按 `docs/deploy.md` §7 启用 Caddy 自动 HTTPS |
 
 ### 1.3 功能清单
 
@@ -557,7 +557,7 @@ pino `redact` 覆盖：请求头 `x-byok-key`、`cookie`、`set-cookie`、`autho
 
 ### 12.2 线上 e2e（14 项全 PASS）
 
-对线上 `http://<服务器IP>` 执行：`/healthz` 200 且 db up；bootstrap 返回 `byokRequired:true` 且不含 `byokProviders / quota / modelModes / byokAllowedHosts`；创建项目 201；缺模型头 / 缺 Base URL / 缺模型名 / 缺 Key → 400 `API_KEY_REQUIRED`；http Base URL / IP Base URL → 400 `BASE_URL_NOT_ALLOWED`；`/iterate` 缺头 → 400；`/byok/test` 假 Key → 非 500 且返回可读 code；删除项目 204。
+对线上地址 `APP_BASE_URL` 执行：`/healthz` 200 且 db up；bootstrap 返回 `byokRequired:true` 且不含 `byokProviders / quota / modelModes / byokAllowedHosts`；创建项目 201；缺模型头 / 缺 Base URL / 缺模型名 / 缺 Key → 400 `API_KEY_REQUIRED`；http Base URL / IP Base URL → 400 `BASE_URL_NOT_ALLOWED`；`/iterate` 缺头 → 400；`/byok/test` 假 Key → 非 500 且返回可读 code；删除项目 204。
 
 ### 12.3 已完成的运行验证
 
@@ -584,7 +584,7 @@ pino `redact` 覆盖：请求头 `x-byok-key`、`cookie`、`set-cookie`、`autho
 
 ### 13.1 服务器现状
 
-- 地址：`<服务器IP>`（当前纯 HTTP 80）；部署目录 `/opt/atoms-mvp`（由 `git archive` 包解压，`docker compose up -d --build` 启动）。
+- 入口：`APP_BASE_URL`（当前纯 HTTP `80`，见 `.env`）；部署目录 `/opt/atoms-mvp`（由 `git archive` 包解压，`docker compose up -d --build` 启动）。
 - `.env`：BYOK-only + 沙箱段（`SANDBOX_ENABLED=true`、`SANDBOX_NETWORK=atoms-apps`、`SANDBOX_HOST_PATH=/opt/atoms-sandbox`、`SANDBOX_DB_HOST=postgres`、`DOCKER_SOCKET_GID=<socket gid>`）。
 - 沙箱运行时：`atoms-app-runtime:latest` 已构建；`/opt/atoms-sandbox` 属主 `1000:1000`；安全组放行 `18100–20000`。
 - 备份目录 `/opt/atoms-backups`；cron 文件 `/etc/cron.d/atoms-ops`。
