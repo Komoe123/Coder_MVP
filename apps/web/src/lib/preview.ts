@@ -69,7 +69,7 @@ export async function downloadZip(title: string, versionNo: number, files: Recor
   }
   zip.file(
     'README.md',
-    `# ${title}\n\n由 Atoms Builder 导出 · 版本 v${versionNo} · ${new Date().toISOString()}\n\n## 本地运行\n\n这是一个 Node.js + Express 全栈应用：\n\n\`\`\`bash\nnpm install express pg\nexport DATABASE_URL=postgres://user:pass@localhost:5432/mydb\npsql "$DATABASE_URL" -f db/schema.sql\nexport ADMIN_PASSWORD=change-me\nPORT=3000 node server.js\n\`\`\`\n\n访问 http://localhost:3000/ 看前台，http://localhost:3000/admin 进后台。\n`,
+    `# ${title}\n\n由 coder（扣德儿）导出 · 版本 v${versionNo} · ${new Date().toISOString()}\n\n## 本地运行\n\n这是一个 Node.js + Express 全栈应用：\n\n\`\`\`bash\nnpm install express pg\nexport DATABASE_URL=postgres://user:pass@localhost:5432/mydb\npsql "$DATABASE_URL" -f db/schema.sql\nexport ADMIN_PASSWORD=change-me\nPORT=3000 node server.js\n\`\`\`\n\n访问 http://localhost:3000/ 看前台，http://localhost:3000/admin 进后台。\n`,
   );
   const blob = await zip.generateAsync({ type: 'blob' });
   const url = URL.createObjectURL(blob);

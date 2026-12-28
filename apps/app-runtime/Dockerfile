@@ -1,4 +1,4 @@
-# Atoms 应用运行时镜像（T14）：每个生成物起的容器都用它
+# coder（扣德儿）应用运行时镜像（T14）：每个生成物起的容器都用它
 # - Node 20 alpine，非 root（uid/gid 1000）
 # - 只预装生成物 server.js 需要的两个依赖：express、pg（零构建、运行期无需联网安装）
 FROM node:20-alpine

@@ -28,9 +28,9 @@ function Layout() {
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex h-14 w-full max-w-5xl items-center justify-between px-4">
           <NavLink to="/" className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-            Atoms
+            coder
             <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-medium text-white">
-              MVP
+              扣德儿
             </span>
           </NavLink>
           <nav className="flex items-center gap-1 text-sm">
@@ -46,10 +46,6 @@ function Layout() {
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-10">
         <Outlet />
       </main>
-
-      <footer className="border-t border-slate-200 py-4 text-center text-xs text-slate-500">
-        T1 工程骨架 · 各页面功能随 T2–T11 接入
-      </footer>
     </div>
   );
 }

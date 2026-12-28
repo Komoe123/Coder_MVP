@@ -33,7 +33,7 @@ else
 fi
 
 cat > "$CRON_FILE" <<EOF
-# Atoms MVP 运维定时任务（由 scripts/install-ops.sh 生成）
+# coder（扣德儿） 运维定时任务（由 scripts/install-ops.sh 生成）
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 

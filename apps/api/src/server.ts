@@ -110,7 +110,7 @@ async function main(): Promise<void> {
     await app.listen({ port: config.port, host: config.host });
     app.log.info(
       { maxRuns: config.maxConcurrentRuns },
-      'Atoms Builder API 已启动',
+      'coder（扣德儿）API 已启动',
     );
   } catch (err) {
     app.log.error({ err }, '服务启动失败');

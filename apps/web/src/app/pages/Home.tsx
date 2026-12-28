@@ -1,38 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ApiRequestError, createProject, fetchHealth, type HealthState } from '../../lib/api';
+import { ApiRequestError, createProject } from '../../lib/api';
 import { baseUrlHost, getActiveByok, listByokEntries } from '../../lib/settings';
-
-function HealthCard({ health }: { health: HealthState }) {
-  const base = 'rounded-xl border p-4 text-sm';
-  if (health.status === 'loading') {
-    return <div className={`${base} border-slate-200 bg-white text-slate-500`}>正在检查服务状态…</div>;
-  }
-  if (health.status === 'unreachable') {
-    return (
-      <div className={`${base} border-red-200 bg-red-50 text-red-700`}>
-        <span className="font-medium">服务不可用</span>
-        <span className="ml-2 text-red-600">API 未启动或网络不通（请检查 /healthz）</span>
-      </div>
-    );
-  }
-  if (health.status === 'degraded') {
-    return (
-      <div className={`${base} border-amber-200 bg-amber-50 text-amber-800`}>
-        <span className="font-medium">数据库未连接</span>
-        <span className="ml-2">API 已启动，但数据库检查未通过（db: {health.body.checks?.db ?? 'down'}）</span>
-      </div>
-    );
-  }
-  return (
-    <div className={`${base} border-emerald-200 bg-emerald-50 text-emerald-800`}>
-      <span className="font-medium">服务正常</span>
-      <span className="ml-2 text-emerald-700">
-        API v{health.body.version} · 数据库 up · 已运行 {Math.max(1, Math.round(health.body.uptimeMs / 1000))}s
-      </span>
-    </div>
-  );
-}
 
 const EXAMPLES = [
   '帮我做一个社区咖啡店官网，有菜单和预约表单',
@@ -42,16 +11,9 @@ const EXAMPLES = [
 
 export default function Home() {
   const navigate = useNavigate();
-  const [health, setHealth] = useState<HealthState>({ status: 'loading' });
   const [idea, setIdea] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetchHealth(controller.signal).then(setHealth);
-    return () => controller.abort();
-  }, []);
 
   const trimmed = idea.trim();
   const canSubmit = trimmed.length >= 4 && !submitting;
@@ -75,9 +37,6 @@ export default function Home() {
   return (
     <div className="space-y-10">
       <section className="space-y-5">
-        <div className="inline-flex items-center rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-500">
-          无需注册登录 · 项目保存在当前浏览器
-        </div>
         <h1 className="text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
           用一句话，
           <br />
@@ -147,11 +106,6 @@ export default function Home() {
             </button>
           </div>
         </form>
-      </section>
-
-      <section aria-label="服务状态" className="space-y-2">
-        <h2 className="text-sm font-medium text-slate-700">系统自检</h2>
-        <HealthCard health={health} />
       </section>
 
       <section className="grid gap-4 sm:grid-cols-3">

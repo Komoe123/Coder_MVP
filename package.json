@@ -2,7 +2,7 @@
   "name": "atoms-mvp",
   "version": "0.1.0",
   "private": true,
-  "description": "Atoms 式 AI 应用构建器 · MVP（T1 工程骨架）",
+  "description": "coder / 扣德儿 · AI 应用构建器",
   "packageManager": "pnpm@12.31.0",
   "engines": {
     "node": ">=22"

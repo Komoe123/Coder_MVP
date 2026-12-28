@@ -151,7 +151,7 @@ export default function Settings() {
           </span>
         </div>
         <p className="mt-1 text-xs leading-relaxed text-slate-500">
-          本 MVP <b>不提供平台额度</b>：必须填写你自己的 OpenAI 兼容服务商 API Key 才能生成，调用费用由对应服务商账户承担。
+          本平台<b>不提供平台额度</b>：必须填写你自己的 OpenAI 兼容服务商 API Key 才能生成，调用费用由对应服务商账户承担。
           可以添加多份配置（不同 Base URL / 模型 / Key），在工作台顶部随时切换当前使用哪一个。
           Key 只保存在本浏览器，生成时由服务端内存直接转发给所选服务商，不落库、不写日志。
         </p>

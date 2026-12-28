@@ -3,7 +3,6 @@ import type {
   ByokTestResponse,
   CreateProjectInput,
   GenerationRunDto,
-  HealthResponse,
   Project,
   ProjectListResponse,
   ProjectVersionDto,
@@ -14,12 +13,6 @@ import type {
   VersionsResponse,
 } from '@atoms/shared';
 import { API_PATHS } from '@atoms/shared';
-
-export type HealthState =
-  | { status: 'loading' }
-  | { status: 'unreachable' }
-  | { status: 'degraded'; body: HealthResponse }
-  | { status: 'ok'; body: HealthResponse };
 
 export class ApiRequestError extends Error {
   readonly code: string;
@@ -88,20 +81,6 @@ async function request<T>(path: string, init?: RequestInit, retried = false): Pr
     throw new ApiRequestError(code, message, res.status);
   }
   return data as T;
-}
-
-/**
- * 探活：只要拿到合法 JSON 就说明 API 可达；是否健康由 body.ok 决定。
- */
-export async function fetchHealth(signal?: AbortSignal): Promise<HealthState> {
-  try {
-    const res = await fetch(API_PATHS.health, { headers: { Accept: 'application/json' }, signal });
-    const body = (await res.json()) as HealthResponse;
-    if (body && body.ok === true && body.checks?.db === 'up') return { status: 'ok', body };
-    return { status: 'degraded', body };
-  } catch {
-    return { status: 'unreachable' };
-  }
 }
 
 // ---------------- 会话 / 项目 ----------------

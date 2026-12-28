@@ -1,4 +1,4 @@
-# Atoms MVP · Caddy 配置（T1：本地纯 HTTP，监听容器内 :8080）
+# coder（扣德儿）· Caddy 配置（T1：本地纯 HTTP，监听容器内 :8080）
 # 暂不启用 HTTPS；T11 上线时改为域名站点并打开 Caddy 自动 HTTPS（80/443）。
 {
 	admin off
