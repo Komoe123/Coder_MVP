@@ -74,7 +74,7 @@ HTTPS（待域名）、**平台级**登录账号（生成物自带独立后台�
  ┌────────────────┐  ┌──────────────────────────────────────────────┐
  │ postgres:16    │  │ 每应用沙箱容器 atoms-app-<id前16位>            │
  │ 卷 pgdata       │  │ 镜像 atoms-app-runtime:latest（node:20-alpine │
- │ 9 张业务表      │  │   + express@4 + pg@8，USER 1000:1000）        │
+ │ 8 张业务表      │  │   + express@4 + pg@8，USER 1000:1000）        │
  │ + 每应用 schema │◀─┤ 只读根 / 只读 /app 挂载 / 独立宿主端口 18100+   │
  │ app_<16hex>    │  │ 网络 atoms-apps（普通 bridge，见 ADR-007 §8）   │
  └────────────────┘  │  env: PORT/DATABASE_URL/ADMIN_PASSWORD/…    │
@@ -234,7 +234,7 @@ apps/web ──▶ packages/shared（类型与常量）──▶ apps/api（同�
 
 ## 4. 数据模型
 
-### 4.1 表清单（9 张业务表 + 每应用 schema）
+### 4.1 表清单（8 张业务表 + 每应用 schema）
 
 T1 的占位表 `t1_bootstrap` 已由迁移 `0002` 删除。业务表均为 `uuid` 主键（`gen_random_uuid()`），时间统一 `timestamptz`（UTC），按 `visitor_id` 归属。除平台表外，每个生成应用在**同一个数据库实例**内拥有独立 schema `app_<项目id去连字符前16位>`，其内表结构由该应用 `db/schema.sql` 声明（如 `items`）。
 
@@ -276,7 +276,7 @@ visitors 1──n projects 1──n project_versions
 | 0004 | `0004_perfect_darkstar.sql` | `generation_runs.key_source` 默认值改为 `'byok'` |
 | 0005 | `0005_sad_gorilla_man.sql` | 新建 `app_sandboxes` 表与索引（T14 沙箱） |
 
-迁移在每次 `api` 容器启动时自动执行（幂等）；线上当前 `drizzle.__drizzle_migrations` 中 6 条均已应用。
+迁移在每次 `api` 容器启动时自动执行（幂等）；线上当前 `drizzle.__drizzle_migrations` 中 7 条均已应用（0006 删除 `git_pushes`）。
 
 ### 4.4 数据一致性要点
 
@@ -732,16 +732,16 @@ v0.9.2 起，平台**不再提供「提交到 Git」能力**，相关实现已�
 
 ## 13. 测试与质量验证
 
-### 13.1 自动化单测（54 个，`pnpm test` 当前全通过）
+### 13.1 自动化单测（60 个，`pnpm test` 当前全通过）
 
 | 文件 | 数量 | 覆盖内容 |
 |---|---|---|
 | `test/config.test.ts` | 9 | 必填校验、移除白名单后旧变量被忽略、fail-fast 等 |
-| `test/byokBaseUrl.test.ts` | 7 | `validateByokBaseUrl`（https、IP、查询串、凭据、任意公网域名通过）、私网 IP 判定、DNS 解析校验（已移除 `isHostAllowed`） |
-| `test/engine.test.ts` | 10 | `MockProvider` 跑通 spec→plan→**七文件**→校验→迭代；校验规则（缺文件 / JS 语法 / CSS 花括号 / 后台与 server 规则）；截断重试（finish_reason=length）；Provider 默认不传 max_tokens；各阶段提示词不带 maxTokens；OpenAI Provider 的 401/400 降级；发布 HTML 与 CSP；`readModelHeaders / resolveActiveModel` |
+| `test/byokBaseUrl.test.ts` | 8 | `validateByokBaseUrl`（https、IP、查询串、凭据、任意公网域名通过）、私网 IP 判定、DNS 解析校验（已移除 `isHostAllowed`） |
+| `test/engine.test.ts` | 13 | `MockProvider` 跑通 spec→plan→**七文件**→校验→迭代；校验规则（缺文件 / JS 语法 / CSS 花括号 / 后台与 server 规则）；截断重试（finish_reason=length）；Provider 默认不传 max_tokens；各阶段提示词不带 maxTokens；OpenAI Provider 的 401/400 降级；发布 HTML 与 CSP；`readModelHeaders / resolveActiveModel` |
 | `test/health.test.ts` | 6 | `/healthz` 200/503、404 契约、错误处理、日志脱敏配置 |
-| `test/projects.test.ts` | 12 | `bootstrap` 响应形状、访客 Cookie、项目 CRUD、越权 404、输入校验（含超长想法不再被拒）、访问码流程 |
-| `test/sandbox.test.ts`（T14 新增） | 8 | Docker 容器创建参数（User `1000:1000`、ReadonlyRootfs、Memory 256MB、NanoCpus 0.5、只读 bind、SecurityOpt/CapDrop、PortBindings、NetworkMode）；start/stop/remove 状态机；`demuxDockerLogs`；`sealSecret/openSecret` 与口令格式；容器名/schema 名派生 |
+| `test/projects.test.ts` | 14 | `bootstrap` 响应形状、访客 Cookie、项目 CRUD、越权 404、输入校验（含超长想法不再被拒）、访问码流程 |
+| `test/sandbox.test.ts`（T14 新增） | 4 | Docker 容器创建参数（User `1000:1000`、ReadonlyRootfs、Memory 256MB、NanoCpus 0.5、只读 bind、SecurityOpt/CapDrop、PortBindings、NetworkMode）；start/stop/remove 状态机；`demuxDockerLogs`；`sealSecret/openSecret` 与口令格式；容器名/schema 名派生 |
 | `test/sandboxService.test.ts`（T14 新增） | 6 | `ensureRecord` 端口递增分配与口令封装、`startWithFiles` 全流程（写文件、建 schema、环境变量含 `search_path`、容器规格、探活）、启动失败回退 `error` 与日志、SQL 注入校验（拒 DROP/TRUNCATE）、`remove` 清理 |
 
 测试替身：`test/testConfig.ts`（`makeTestConfig`、`makeByokTestConfig`）、`InMemoryVisitorsRepo`、`InMemoryProjectsRepo`；单测不依赖 Postgres（`buildApp` 可不传 `runService`）。
@@ -752,8 +752,8 @@ v0.9.2 起，平台**不再提供「提交到 Git」能力**，相关实现已�
 
 ### 13.3 已完成的运行验证
 
-- 本机 `pnpm typecheck`、`pnpm build`、`pnpm test`（54/54）通过。
-- 线上：三容器 healthy；`api` 以 uid 1000 运行；启动迁移自动执行（6 条，含 `app_sandboxes`）且重启不报错；优雅关闭日志正常；重启后数据留存。
+- 本机 `pnpm typecheck`、`pnpm build`、`pnpm test`（60/60）通过。
+- 线上：三容器 healthy；`api` 以 uid 1000 运行；启动迁移自动执行（7 条，含 `app_sandboxes` 与删除 `git_pushes`）且重启不报错；优雅关闭日志正常；重启后数据留存。
 - 运维实跑：`install-ops.sh` 写入 `/etc/cron.d/atoms-ops`（cron active）；手动备份生成 `atoms-20261227-141604.sql.gz`（24K）；恢复演练成功；`healthcheck.sh` exit 0；日志无 Key 明文。
 - **沙箱线上验证（2026-12-27）**：安全组放行 `18100–20000`；`atoms-app-runtime:latest` 构建成功且镜像内 `express/pg` 可用；`/opt/atoms-sandbox` 属主 1000:1000；启动沙箱后台容器，公网 `GET http://<服务器IP>:18100/` 200、`/api/health` 200、`/admin` 200、`/admin.js` 200、`/api/auth/login` 200；未登录 `POST /api/data/items` 401；登录后 `POST /api/data/items` 201、`GET /api/data/items` 200 读到数据（UTF-8 中文正常）；`/p/<slug>` 302 到 `http://<服务器IP>:18100/`；测试容器/数据/schema 已清理。
 - 参数校验：`e2e-byok.mjs` 14/14；此前线上 T2 公网实测通过。

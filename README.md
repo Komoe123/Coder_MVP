@@ -1,7 +1,7 @@
 # coder（扣德儿）
 
 > AI 应用构建器（coder / 扣德儿）。
-> 方案文档见 `docs/atoms-mvp-plan.md`，沙箱架构见 `docs/adr-007-app-sandbox.md`，**完整技术文档见 `docs/technical-doc.md`**，部署运维见 `docs/deploy.md`。
+> 文档导航：**架构与技术总览见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**（推荐先读） · 完整技术细节见 [`docs/technical-doc.md`](docs/technical-doc.md) · 部署运维见 [`docs/deploy.md`](docs/deploy.md) · 沙箱架构决策见 [`docs/adr-007-app-sandbox.md`](docs/adr-007-app-sandbox.md) · 产品方案与演进见 [`docs/atoms-mvp-plan.md`](docs/atoms-mvp-plan.md)。
 
 ---
 
@@ -77,7 +77,7 @@ curl http://localhost:8080/healthz
 # 期望：{"ok":true,"version":"0.1.0","uptimeMs":...,"checks":{"db":"up"},"ts":"..."}
 
 # 6. 浏览器打开
-#    http://localhost:8080        → 首页显示「服务正常」
+#    http://localhost:8080        → 首页可输入想法并创建项目
 ```
 
 一键冒烟（首页 + 探活 + SPA fallback + 404 契约 + 端口暴露面）：
@@ -108,7 +108,7 @@ pnpm dev                          # 先构建 shared，再并行启动 api(:3000
 - `api` 会从仓库根目录 `.env` 读配置，因此 `.env` 里 `DATABASE_URL` 的主机是 `localhost`（容器内 `docker compose` 会自动把它改写成 `postgres` 主机，无需手工切换）。
 - 首次或改表结构后跑迁移：`pnpm db:migrate`。
 
-> 没有 Docker 也能只验证 `api` 的降级行为：`.env` 配好后 `pnpm --filter @atoms/api dev`，首页会显示「数据库未连接」，`/healthz` 返回 503 —— 这是预期的，不是 bug。
+> 没有 Docker 也能只验证 `api` 的降级行为：`.env` 配好后 `pnpm --filter @atoms/api dev`，`/healthz` 返回 503 且 `"db":"down"` —— 这是预期的，不是 bug。
 
 ---
 
